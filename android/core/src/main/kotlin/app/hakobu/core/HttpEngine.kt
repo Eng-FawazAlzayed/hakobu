@@ -105,7 +105,7 @@ class HttpEngine(private val client: OkHttpClient, private val limiter: RateLimi
         if (!item.probed || item.storeRef == null || !withContext(Dispatchers.IO) { store.exists(item.storeRef!!) }) {
             val p = withContext(Dispatchers.IO) { probe(item.source, item.headers) }
             val wanted = Names.sanitize(item.suggestedName ?: p.filename)
-            val stored = withContext(Dispatchers.IO) { store.create(item.folder, wanted) }
+            val stored = withContext(Dispatchers.IO) { store.create(item.folder, wanted, item.location) }
             item.size = p.size
             item.resumable = p.resumable
             item.filename = stored.name

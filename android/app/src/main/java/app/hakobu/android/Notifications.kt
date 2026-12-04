@@ -38,7 +38,7 @@ object Notifications {
         if (item.isPackage) {
             // A torrent: its files sit together in their own folder.
             pi = openAppIntent(context)
-            text = "${item.fileCount} file${if (item.fileCount == 1) "" else "s"} saved to Download/Hakobu"
+            text = "${item.fileCount} file${if (item.fileCount == 1) "" else "s"} saved to ${app.hakobu.android.MediaStoreFileStore.label(item.location)}"
         } else {
             val ref = item.storeRef ?: return
             val open = Intent(Intent.ACTION_VIEW)

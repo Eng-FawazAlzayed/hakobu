@@ -21,6 +21,9 @@ class SettingsStore(context: Context) {
             preferredDebrid = route("preferredDebrid", d.preferredDebrid),
             torboxKey = SecretBox.decrypt(prefs.getString("torboxKey", "")!!),
             realdebridToken = SecretBox.decrypt(prefs.getString("realdebridToken", "")!!),
+            tmdbKey = SecretBox.decrypt(prefs.getString("tmdbKey", "")!!),
+            askLocation = prefs.getBoolean("askLocation", d.askLocation),
+            defaultLocation = prefs.getString("defaultLocation", d.defaultLocation)!!,
             ytFormat = prefs.getString("ytFormat", d.ytFormat)!!,
             ytVideoQuality = prefs.getString("ytVideoQuality", d.ytVideoQuality)!!,
             ytAudioQuality = prefs.getString("ytAudioQuality", d.ytAudioQuality)!!,
@@ -37,6 +40,9 @@ class SettingsStore(context: Context) {
             .putString("preferredDebrid", s.preferredDebrid.name)
             .putString("torboxKey", SecretBox.encrypt(s.torboxKey.trim()))
             .putString("realdebridToken", SecretBox.encrypt(s.realdebridToken.trim()))
+            .putString("tmdbKey", SecretBox.encrypt(s.tmdbKey.trim()))
+            .putBoolean("askLocation", s.askLocation)
+            .putString("defaultLocation", s.defaultLocation)
             .putString("ytFormat", s.ytFormat)
             .putString("ytVideoQuality", s.ytVideoQuality)
             .putString("ytAudioQuality", s.ytAudioQuality)

@@ -28,7 +28,9 @@ data class DownloadItem(
     val source: String,
     var name: String,
     /** Subfolder under the download root ("" = the root). */
-    val folder: String = "",
+    var folder: String = "",
+    /** A folder the user picked (a document tree URI); null = Download/Hakobu. */
+    val location: String? = null,
     val packageName: String? = null,
     val suggestedName: String? = null,
     val headers: Map<String, String> = emptyMap(),
@@ -71,6 +73,10 @@ data class DownloadItem(
     /** Finished P2P torrents: every saved file (for "delete files"). */
     var fileRefs: List<String> = emptyList(),
     var seeds: Int = 0,
+    /** Every finished file with its folder, so "Make scrapable" can rename them. */
+    var savedFiles: List<SavedFile> = emptyList(),
+    /** The library name after "Make scrapable" ("Show (Year)"). */
+    var scrapedAs: String? = null,
 ) {
     /** A torrent whose files are downloading (or done) on the device: one card, two bars. */
     val isPackage: Boolean get() = childIds.isNotEmpty()
@@ -106,6 +112,11 @@ data class Settings(
     val preferredDebrid: Route = Route.TORBOX,
     val torboxKey: String = "",
     val realdebridToken: String = "",
+    /** Optional TMDB key (v3 key or v4 read token) so "Make scrapable" can fix titles and years. */
+    val tmdbKey: String = "",
+    /** Ask where to save each torrent; [defaultLocation] is a picked folder (document tree URI), "" = Download/Hakobu. */
+    val askLocation: Boolean = true,
+    val defaultLocation: String = "",
     /** Media defaults: "mp4" or "mp3", video height, audio kbps. */
     val ytFormat: String = "mp4",
     val ytVideoQuality: String = "1080",

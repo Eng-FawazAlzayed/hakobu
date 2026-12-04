@@ -67,7 +67,7 @@ fun DownloadSheet(
                 val folder = files.first().folder.substringBefore('/').ifEmpty { item.name }
                 Column {
                     Text("Folder", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text("Download/Hakobu/$folder", style = MaterialTheme.typography.bodyMedium)
+                    Text(app.hakobu.android.MediaStoreFileStore.label(item.location) + "/$folder", style = MaterialTheme.typography.bodyMedium)
                 }
                 Text("Files", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 files.forEach { f -> FileLine(f, onOpen = { onOpenChild(f) }) }

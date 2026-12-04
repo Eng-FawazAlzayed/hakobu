@@ -318,7 +318,7 @@ class YtDlpEngine(private val context: Context, private val store: MediaStoreFil
         val folder = if (produced.size > 1) listOf(item.folder, Names.sanitize(item.name)).filter { it.isNotEmpty() }.joinToString("/") else item.folder
         val out = withContext(Dispatchers.IO) {
             produced.map { f ->
-                val stored = store.create(folder, Names.sanitize(f.name))
+                val stored = store.create(folder, Names.sanitize(f.name), item.location)
                 store.open(stored.ref).use { dst ->
                     FileInputStream(f).channel.use { src ->
                         var pos = 0L
@@ -327,7 +327,7 @@ class YtDlpEngine(private val context: Context, private val store: MediaStoreFil
                     }
                 }
                 val ref = store.finish(stored.ref)
-                MediaFile(ref, stored.name, f.length()).also { f.delete() }
+                MediaFile(ref, stored.name, f.length(), folder).also { f.delete() }
             }
         }
         dir.deleteRecursively()

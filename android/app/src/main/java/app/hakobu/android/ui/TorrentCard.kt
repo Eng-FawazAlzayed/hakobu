@@ -41,7 +41,7 @@ import androidx.compose.ui.unit.dp
 import app.hakobu.core.DownloadItem
 import app.hakobu.core.Status
 
-private val DeviceGreen = Color(0xFF4CC38A)
+internal val DeviceGreen = Color(0xFF4CC38A)
 
 /**
  * A torrent on its way to the phone: one card, two bars. The top bar is the debrid service fetching it into its
@@ -194,7 +194,7 @@ private fun summary(item: DownloadItem): String {
         if (item.isPackage) {
             add("${item.fileCount} file${if (item.fileCount == 1) "" else "s"}")
             item.deviceSize?.let { add(if (item.status == Status.COMPLETED) formatBytes(it) else "${formatBytes(item.deviceDownloaded)} of ${formatBytes(it)}") }
-            if (item.status == Status.COMPLETED) add("Download/Hakobu")
+            if (item.status == Status.COMPLETED) add(app.hakobu.android.MediaStoreFileStore.label(item.location))
         } else {
             add("Torrent")
             if (item.status == Status.RESOLVING) add("sent to ${item.via.label}")
@@ -219,7 +219,7 @@ fun P2pCard(item: DownloadItem, onPause: () -> Unit, onResume: () -> Unit, onDet
                     Spacer(Modifier.height(2.dp))
                     val sub = when (item.status) {
                         Status.FAILED -> item.error ?: "Failed"
-                        Status.COMPLETED -> "${item.fileCount} file${if (item.fileCount == 1) "" else "s"} · ${formatBytes(item.size)} · Download/Hakobu"
+                        Status.COMPLETED -> "${item.fileCount} file${if (item.fileCount == 1) "" else "s"} · ${formatBytes(item.size)} · ${app.hakobu.android.MediaStoreFileStore.label(item.location)}"
                         else -> listOfNotNull("Torrent", item.size?.let { "${formatBytes(item.downloaded)} of ${formatBytes(it)}" }).joinToString(" · ")
                     }
                     Text(sub, style = MaterialTheme.typography.bodySmall, maxLines = 3, overflow = TextOverflow.Ellipsis,
@@ -245,7 +245,7 @@ fun P2pCard(item: DownloadItem, onPause: () -> Unit, onResume: () -> Unit, onDet
                     else -> when (item.remoteState) {
                         "metadata" -> "Finding peers · ${item.peers} connected"
                         "checking" -> "Checking files"
-                        "saving" -> "Moving to Download/Hakobu"
+                        "saving" -> "Moving to ${app.hakobu.android.MediaStoreFileStore.label(item.location)}"
                         else -> buildList {
                             if (total != null) add(pct(item.progress))
                             if (item.speed > 0) add(formatSpeed(item.speed))

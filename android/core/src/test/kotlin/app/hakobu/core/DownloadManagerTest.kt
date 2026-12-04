@@ -192,6 +192,68 @@ class DownloadManagerTest {
     }
 
     @Test
+    fun makeScrapableRenamesAFinishedTorrentIntoPlexFolders() = runBlocking {
+        val fake = fakeTorrent(
+            "The.Bear.S02.1080p.WEB.h264-GRP",
+            listOf(
+                RemoteFile(server.url("/e1.bin").toString(), "The.Bear.S02E01.1080p.WEB.h264-GRP.mkv", payload.size.toLong(), "The.Bear.S02E01.1080p.WEB.h264-GRP.mkv"),
+                RemoteFile(server.url("/e2.bin").toString(), "The.Bear.S02E02.1080p.WEB.h264-GRP.mkv", payload.size.toLong(), "The.Bear.S02E02.1080p.WEB.h264-GRP.mkv"),
+            ),
+        )
+        val m = manager(fake, Settings(torboxKey = "k", connectionsPerDownload = 2))
+        m.start()
+        val parent = m.add(listOf(AddRequest(magnet)))[0]
+        m.waitFor("done") { list -> list.find { it.id == parent.id }?.status == Status.COMPLETED }
+        val source = m.scrapeSource(parent.id)!!
+        assertEquals("", source.base)
+        assertEquals(2, source.files.size)
+        val guess = MediaNamer.guess(source.packageName, source.files)
+        val plan = MediaNamer.plan(source.base, source.files, guess)
+        val progress = mutableListOf<Int>()
+        m.rename(parent.id, plan) { done, _ -> progress.add(done) }
+        assertEquals(listOf(1, 2), progress)
+        assertEquals(sha(payload), sha(File(tmp, "dl/The Bear/Season 02/The Bear - S02E01.mkv").readBytes()))
+        assertTrue(File(tmp, "dl/The Bear/Season 02/The Bear - S02E02.mkv").exists())
+        assertTrue(!File(tmp, "dl/The.Bear.S02.1080p.WEB.h264-GRP").exists(), "the emptied torrent folder is cleaned up")
+        val p = m.itemsFlow.value.first { it.id == parent.id }
+        assertEquals("The Bear", p.scrapedAs)
+        // Renaming again finds the files where they are now: nothing left to move.
+        val again = m.scrapeSource(parent.id)!!
+        assertTrue(MediaNamer.plan(again.base, again.files, guess).steps.isEmpty())
+        // Deleting with files still finds the renamed files.
+        m.remove(parent.id, deleteFile = true)
+        assertTrue(!File(tmp, "dl/The Bear/Season 02/The Bear - S02E01.mkv").exists())
+        m.close()
+    }
+
+    @Test
+    fun aChosenLocationReachesTheFileStoreForEveryFile() = runBlocking {
+        val seen = mutableListOf<String?>()
+        val local = LocalFileStore(File(tmp, "dl"))
+        val spy = object : FileStore by local {
+            override fun create(folder: String, name: String, location: String?): StoredFile {
+                synchronized(seen) { seen.add(location) }
+                return local.create(folder, name, location)
+            }
+        }
+        val fake = fakeTorrent("Pack", listOf(
+            RemoteFile(server.url("/a.bin").toString(), "a.bin", payload.size.toLong(), "a.bin"),
+            RemoteFile(server.url("/b.bin").toString(), "b.bin", payload.size.toLong(), "b.bin"),
+        ))
+        val m = DownloadManager(
+            client = client, store = spy, stateFile = File(tmp, "state.json"),
+            hosters = HosterRegistry(client, null, tbUrl = server.url("/x").toString(), rdUrl = server.url("/x").toString(), rdDomainsUrl = server.url("/x").toString()),
+            initialSettings = Settings(torboxKey = "k", connectionsPerDownload = 2),
+            providerFactory = { _, _ -> fake }, tickMs = 50,
+        )
+        m.start()
+        val parent = m.add(listOf(AddRequest(magnet, location = "content://tree/Movies")))[0]
+        m.waitFor("done") { list -> list.find { it.id == parent.id }?.status == Status.COMPLETED }
+        assertEquals<List<String?>>(listOf("content://tree/Movies", "content://tree/Movies"), seen)
+        m.close()
+    }
+
+    @Test
     fun singleFileTorrentStillGetsItsOwnFolder() = runBlocking {
         val fake = fakeTorrent("Movie (2024) 1080p.mkv", listOf(RemoteFile(server.url("/m.bin").toString(), "Movie (2024) 1080p.mkv", payload.size.toLong(), "Movie (2024) 1080p.mkv")))
         val m = manager(fake, Settings(realdebridToken = "t", connectionsPerDownload = 2))

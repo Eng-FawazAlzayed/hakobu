@@ -24,7 +24,7 @@ data class MediaProgress(
 )
 
 /** A finished file, already in the download store. */
-data class MediaFile(val ref: String, val name: String, val size: Long?)
+data class MediaFile(val ref: String, val name: String, val size: Long?, val folder: String = "")
 
 /** YouTube and ~1,800 other sites, through yt-dlp. The Android app provides the implementation. */
 interface MediaEngine {

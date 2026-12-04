@@ -149,9 +149,14 @@ fun MediaScreen(hakobu: Hakobu, state: MediaState, modifier: Modifier, onSeeAll:
         modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Column(Modifier.padding(top = 20.dp)) {
-            Text("Hakobu", style = MaterialTheme.typography.headlineMedium)
-            Text("Save videos and music from 1,800+ sites", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Column(Modifier.fillMaxWidth().padding(top = 18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            HakobuTitle()
+            Text(
+                "Save videos and music from 1,800+ sites",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 6.dp),
+            )
         }
 
         // Link field
@@ -237,6 +242,7 @@ fun MediaScreen(hakobu: Hakobu, state: MediaState, modifier: Modifier, onSeeAll:
                                     uploader = info?.uploader,
                                     clipStart = clip?.start?.toDouble(),
                                     clipEnd = clip?.endInclusive?.toDouble(),
+                                    location = hakobu.settings.value.defaultLocation.ifEmpty { null },
                                 )
                             )
                         )

@@ -50,7 +50,12 @@ data class AddRequest(
     /** Download only this section (seconds); both null = everything. */
     val clipStart: Double? = null,
     val clipEnd: Double? = null,
+    /** A folder the user picked (document tree URI); null = Download/Hakobu. */
+    val location: String? = null,
 )
+
+/** What "Make scrapable" works on: the folder the download sits in, its name, and its finished files. */
+data class ScrapeSource(val base: String, val packageName: String, val files: List<SavedFile>)
 
 @Serializable
 private data class SavedState(val items: List<DownloadItem>)
@@ -175,6 +180,7 @@ class DownloadManager(
                 source = r.link.source,
                 name = if (clip != null) "${r.link.name} ($clip)" else r.link.name,
                 folder = r.folder,
+                location = r.location,
                 packageName = r.packageName,
                 suggestedName = r.suggestedName,
                 headers = r.headers,
@@ -276,7 +282,9 @@ class DownloadManager(
         }
         if (it.via == Route.YTDLP && !finished) withContext(Dispatchers.IO) { runCatching { mediaEngine?.discard(id) } }
         if (it.via == Route.P2P && !finished) withContext(Dispatchers.IO) { runCatching { torrentEngine?.discard(id) } }
-        if (it.via == Route.P2P && finished && deleteFile) withContext(Dispatchers.IO) { it.fileRefs.forEach { r -> runCatching { store.delete(r) } } }
+        if (finished && deleteFile) withContext(Dispatchers.IO) {
+            (it.fileRefs + it.savedFiles.map { f -> f.ref }).distinct().filter { r -> r != ref }.forEach { r -> runCatching { store.delete(r) } }
+        }
         items.remove(id)
         wanted.remove(id)
     }
@@ -354,6 +362,7 @@ class DownloadManager(
                 }
                 if (files.isEmpty()) throw IllegalStateException("yt-dlp finished without a file")
                 it.storeRef = files[0].ref
+                it.savedFiles = files.map { f -> SavedFile(f.ref, f.folder, f.name, f.size) }
                 it.fileCount = files.size
                 if (files.size == 1) {
                     it.filename = files[0].name
@@ -404,6 +413,7 @@ class DownloadManager(
                 if (files.isEmpty()) throw IllegalStateException("The torrent finished without files")
                 it.storeRef = files[0].ref
                 it.fileRefs = files.map { f -> f.ref }
+                it.savedFiles = files.map { f -> SavedFile(f.ref, f.folder, f.name, f.size) }
                 it.fileCount = files.size
                 it.size = files.sumOf { f -> f.size ?: 0 }.takeIf { s -> s > 0 } ?: it.size
                 it.downloaded = it.size ?: it.downloaded
@@ -476,6 +486,7 @@ class DownloadManager(
                         source = f.url,
                         name = f.filename ?: LinkParser.nameFromUrl(f.url),
                         folder = (listOf(it.folder, top) + sub).filter { p -> p.isNotEmpty() }.joinToString("/"),
+                        location = it.location,
                         packageName = pkg,
                         suggestedName = f.filename,
                         size = f.size,
@@ -502,6 +513,57 @@ class DownloadManager(
     }
 
     private fun children(it: DownloadItem): List<DownloadItem> = it.childIds.mapNotNull { c -> items[c] }
+
+    // ---------- make scrapable ----------
+
+    private fun filesOf(it: DownloadItem): List<SavedFile> = when {
+        it.isPackage -> children(it).filter { c -> c.status == Status.COMPLETED }.mapNotNull { c -> c.storeRef?.let { r -> SavedFile(r, c.folder, c.filename ?: c.name, c.size) } }
+        it.savedFiles.isNotEmpty() -> it.savedFiles
+        else -> it.storeRef?.let { r -> listOf(SavedFile(r, it.folder, it.filename ?: it.name, it.size)) }.orEmpty()
+    }
+
+    /** The finished files of [id] for the renamer, or null while it isn't finished. */
+    suspend fun scrapeSource(id: String): ScrapeSource? = withContext(state) {
+        val it = items[id] ?: return@withContext null
+        if (it.status != Status.COMPLETED) return@withContext null
+        val files = filesOf(it)
+        if (files.isEmpty()) null else ScrapeSource(it.folder, it.packageName ?: it.name, files)
+    }
+
+    /** Carry out a [MediaNamer] plan: move each file, report (done, total), then drop the emptied folders. */
+    suspend fun rename(id: String, plan: ScrapePlan, onProgress: (Int, Int) -> Unit) {
+        val item = withContext(state) { items[id] } ?: throw IllegalStateException("This download is gone.")
+        val base = item.folder
+        val total = plan.steps.size
+        val moved = HashMap<String, SavedFile>()
+        try {
+            plan.steps.forEachIndexed { i, step ->
+                val done = withContext(Dispatchers.IO) { store.move(step.file.ref, step.folder, step.name, item.location) }
+                moved[step.file.ref] = SavedFile(done.ref, step.folder, done.name, step.file.size)
+                onProgress(i + 1, total)
+            }
+        } finally {
+            withContext(state) {
+                if (item.isPackage) {
+                    children(item).forEach { c ->
+                        moved[c.storeRef]?.let { f -> c.storeRef = f.ref; c.folder = f.folder; c.filename = f.name; c.name = f.name }
+                    }
+                } else {
+                    item.savedFiles = filesOf(item).map { f -> moved[f.ref] ?: f }
+                    moved[item.storeRef]?.let { f -> item.storeRef = f.ref; if (item.fileCount <= 1) item.filename = f.name }
+                    item.fileRefs = item.fileRefs.map { r -> moved[r]?.ref ?: r }
+                }
+                if (moved.size == total) item.scrapedAs = plan.root.substringAfterLast('/')
+                dirty = true
+                publish()
+            }
+        }
+        // The old torrent folders are usually empty now.
+        val old = plan.steps.map { it.file.folder }.filter { it != base && (base.isEmpty() || it.startsWith("$base/")) }
+            .map { f -> val rest = if (base.isEmpty()) f else f.removePrefix("$base/"); listOf(base, rest.substringBefore('/')).filter { p -> p.isNotEmpty() }.joinToString("/") }
+            .toSet()
+        withContext(Dispatchers.IO) { old.forEach { f -> runCatching { store.removeEmptyFolders(f, item.location) } } }
+    }
 
     private fun packageFolder(name: String, files: List<app.hakobu.core.debrid.RemoteFile>): String {
         val single = files.singleOrNull()

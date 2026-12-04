@@ -74,6 +74,9 @@ class GrabberState {
     val routes = mutableStateMapOf<String, Route>()
     val checks = mutableStateMapOf<String, LinkCheck>()
     var checking by mutableStateOf(false)
+    /** Where these links are saved; null = the default from Settings. */
+    var location by mutableStateOf<String?>(null)
+    var locationPicked by mutableStateOf(false)
 
     fun links(): List<GrabbedLink> = torrents + LinkParser.parse(text).map { GrabbedLink(it) }
 
@@ -160,6 +163,8 @@ fun GrabberScreen(hakobu: Hakobu, state: GrabberState, modifier: Modifier, readT
                 }
             }
             val ready = links.filter { blocker(it) == null }
+            val where = if (state.locationPicked) state.location else settings.defaultLocation.ifEmpty { null }
+            SaveToRow(hakobu, where, onPick = { state.location = it; state.locationPicked = true }, modifier = Modifier.padding(top = 10.dp))
             Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 OutlinedButton(
                     enabled = !state.checking && links.any { it.link.kind == LinkKind.HTTP },
@@ -186,6 +191,7 @@ fun GrabberScreen(hakobu: Hakobu, state: GrabberState, modifier: Modifier, readT
                                 via = routeOf(g),
                                 suggestedName = check?.filename,
                                 torrentBytes = g.torrentBytes,
+                                location = where,
                             )
                         }
                         scope.launch {

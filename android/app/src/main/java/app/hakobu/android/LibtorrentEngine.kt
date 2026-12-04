@@ -102,7 +102,7 @@ class LibtorrentEngine(private val context: Context, private val store: FileStor
             onProgress(TorrentProgress(info.name(), info.totalSize(), info.totalSize(), 0, 0, 0, "saving"))
             // Done: stop sharing and move the files to Download/Hakobu/<torrent name>/.
             withContext(Dispatchers.IO) { sm.remove(handle) }
-            return withContext(Dispatchers.IO) { moveToStore(info, dir) }
+            return withContext(Dispatchers.IO) { moveToStore(item, info, dir) }
         } catch (e: CancellationException) {
             // Pause: drop the torrent from the session but keep its data; resuming re-checks what's there.
             withContext(NonCancellable + Dispatchers.IO) { runCatching { if (handle.isValid) sm.remove(handle) } }
@@ -113,7 +113,7 @@ class LibtorrentEngine(private val context: Context, private val store: FileStor
         }
     }
 
-    private fun moveToStore(info: TorrentInfo, dir: File): List<MediaFile> {
+    private fun moveToStore(item: DownloadItem, info: TorrentInfo, dir: File): List<MediaFile> {
         val fs = info.files()
         val single = fs.numFiles() == 1
         val torrentName = info.name()
@@ -127,11 +127,11 @@ class LibtorrentEngine(private val context: Context, private val store: FileStor
             if (!src.exists()) continue // padding files or files that were skipped
             val parts = rel.split('/', '\\').filter { it.isNotEmpty() }
             val inner = if (!single && parts.size > 1 && parts[0] == torrentName) parts.drop(1) else parts
-            val folder = (listOf(top) + inner.dropLast(1).map { Names.sanitize(it) }).joinToString("/")
-            val stored = store.create(folder, Names.sanitize(inner.last()))
+            val folder = (listOf(item.folder, top) + inner.dropLast(1).map { Names.sanitize(it) }).filter { it.isNotEmpty() }.joinToString("/")
+            val stored = store.create(folder, Names.sanitize(inner.last()), item.location)
             store.open(stored.ref).use { ch -> FileInputStream(src).channel.use { inp -> var pos = 0L; val n = inp.size(); while (pos < n) pos += ch.transferFrom(inp, pos, n - pos) } }
             val ref = store.finish(stored.ref)
-            out.add(MediaFile(ref, stored.name, src.length()))
+            out.add(MediaFile(ref, stored.name, src.length(), folder))
             src.delete()
         }
         dir.deleteRecursively()

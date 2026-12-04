@@ -75,6 +75,7 @@ class Hakobu(private val context: Context) {
     /** A torrent waiting for the user to pick debrid or P2P (when Settings says "Ask each time"). */
     data class PendingTorrent(val source: String, val name: String, val bytes: ByteArray?)
 
+    /** Torrents waiting for the start sheet: where to save, and debrid or the built-in client. */
     val pendingTorrents = MutableStateFlow<List<PendingTorrent>>(emptyList())
 
     sealed interface StartResult {
@@ -83,21 +84,45 @@ class Hakobu(private val context: Context) {
         data class Problem(val message: String) : StartResult
     }
 
+    /** Debrid service and the built-in client are both possible, so the start sheet offers both. */
+    fun canChooseRoute(s: Settings = settings.value) = s.configuredDebrid() != null && s.torrentRoute == Route.AUTO
+
+    /** The route a torrent takes when the user doesn't pick one. */
+    fun torrentRoute(source: String, name: String): Route? =
+        manager.defaultRoute(ParsedLink(LinkKind.TORRENT, source, name, infoHash = app.hakobu.core.LinkParser.infoHashFromMagnet(source)))
+
     /**
-     * A magnet, a .torrent file or a link to one: start it right away. [route] null = follow Settings, which may mean
-     * asking the user first (debrid or the built-in torrent client).
+     * A magnet, a .torrent file or a link to one. [route] null = not confirmed yet: the start sheet asks where
+     * to save (and debrid or P2P) when Settings say so; otherwise it starts right away in the default folder.
      */
-    suspend fun startTorrent(source: String, name: String, torrentBytes: ByteArray? = null, route: Route? = null): StartResult {
+    suspend fun startTorrent(source: String, name: String, torrentBytes: ByteArray? = null, route: Route? = null, location: String? = null): StartResult {
         val link = ParsedLink(LinkKind.TORRENT, source, name, infoHash = app.hakobu.core.LinkParser.infoHashFromMagnet(source))
         val s = settings.value
-        if (route == null && s.torrentRoute == Route.AUTO && s.configuredDebrid() != null) {
+        if (route == null && (s.askLocation || canChooseRoute(s))) {
             pendingTorrents.value = pendingTorrents.value + PendingTorrent(source, name, torrentBytes)
             return StartResult.Asking
         }
         val via = route ?: manager.defaultRoute(link) ?: return StartResult.Problem("Add your Real-Debrid token or TorBox key in Settings, or pick the torrent client.")
         manager.blocker(link, via)?.let { return StartResult.Problem(it) }
-        manager.add(listOf(AddRequest(link = link, via = via, torrentBytes = torrentBytes)))
+        val where = location ?: s.defaultLocation.ifEmpty { null }
+        manager.add(listOf(AddRequest(link = link, via = via, torrentBytes = torrentBytes, location = where)))
         return StartResult.Started
+    }
+
+    /** Keep access to a folder picked with the system picker across restarts. */
+    fun keepFolder(uri: android.net.Uri) {
+        runCatching {
+            context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+        }
+    }
+
+    /** The renamer's first guess for a finished download, checked against TMDB when there's a key. */
+    suspend fun scrapeGuess(id: String): Pair<app.hakobu.core.ScrapeSource, app.hakobu.core.ScrapeGuess>? {
+        val source = manager.scrapeSource(id) ?: return null
+        var guess = app.hakobu.core.MediaNamer.guess(source.packageName, source.files)
+        val key = settings.value.tmdbKey
+        if (key.isNotBlank()) guess = app.hakobu.core.Tmdb(client, key).improve(guess)
+        return source to guess
     }
 
     init {

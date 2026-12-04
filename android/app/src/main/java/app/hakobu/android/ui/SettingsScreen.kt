@@ -108,14 +108,15 @@ fun SettingsScreen(hakobu: Hakobu, modifier: Modifier, onSignInToX: () -> Unit) 
                         android.widget.Toast.makeText(ctx, "No keys found in that file (REALDEBRID_TOKEN= / TORBOX_KEY=)", android.widget.Toast.LENGTH_LONG).show()
                         return@launch
                     }
-                    hakobu.updateSettings { st -> st.copy(realdebridToken = keys.realDebrid ?: st.realdebridToken, torboxKey = keys.torBox ?: st.torboxKey) }
+                    hakobu.updateSettings { st -> st.copy(realdebridToken = keys.realDebrid ?: st.realdebridToken, torboxKey = keys.torBox ?: st.torboxKey, tmdbKey = keys.tmdb ?: st.tmdbKey) }
                     val deleted = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                         runCatching { android.provider.DocumentsContract.deleteDocument(ctx.contentResolver, uri) }.getOrDefault(false)
                     }
-                    val names = listOfNotNull(keys.realDebrid?.let { "Real-Debrid" }, keys.torBox?.let { "TorBox" }).joinToString(" and ")
+                    val found = listOfNotNull(keys.realDebrid?.let { "Real-Debrid" }, keys.torBox?.let { "TorBox" }, keys.tmdb?.let { "TMDB" })
+                    val names = found.joinToString(" and ")
                     android.widget.Toast.makeText(
                         ctx,
-                        "Saved $names key" + (if (keys.realDebrid != null && keys.torBox != null) "s" else "") + if (deleted) ". The file was deleted." else ". Please delete the file now.",
+                        "Saved $names key" + (if (found.size > 1) "s" else "") + if (deleted) ". The file was deleted." else ". Please delete the file now.",
                         android.widget.Toast.LENGTH_LONG,
                     ).show()
                 }
@@ -168,6 +169,39 @@ fun SettingsScreen(hakobu: Hakobu, modifier: Modifier, onSignInToX: () -> Unit) 
             }
         }
 
+        Section("Saving") {
+            Text("Default folder", style = MaterialTheme.typography.labelLarge)
+            SaveToRow(hakobu, s.defaultLocation.ifEmpty { null }, onPick = { loc -> hakobu.updateSettings { it.copy(defaultLocation = loc.orEmpty()) } })
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Ask where to save each torrent", style = MaterialTheme.typography.titleSmall)
+                    Text("Shows the folder before a torrent starts, so you can pick another one.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                androidx.compose.material3.Switch(checked = s.askLocation, onCheckedChange = { v -> hakobu.updateSettings { it.copy(askLocation = v) } })
+            }
+        }
+
+        Section("Media library") {
+            Text(
+                "\"Make scrapable\" renames finished movies and shows the way Plex and Jellyfin expect. A free TMDB key lets it check titles and years; without one it goes by the file names.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            var tmdb by remember { mutableStateOf(s.tmdbKey) }
+            OutlinedTextField(
+                value = tmdb,
+                onValueChange = { v -> tmdb = v.trim(); hakobu.updateSettings { it.copy(tmdbKey = tmdb) } },
+                label = { Text("TMDB API key (optional)") },
+                visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            val ctx2 = androidx.compose.ui.platform.LocalContext.current
+            androidx.compose.material3.OutlinedButton(onClick = {
+                runCatching { ctx2.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://www.themoviedb.org/settings/api"))) }
+            }) { Text("Get a TMDB key") }
+        }
+
         Section("Downloads") {
             SliderSetting("Connections per download", s.connectionsPerDownload, 1..16) { v -> hakobu.updateSettings { it.copy(connectionsPerDownload = v) } }
             SliderSetting("Downloads at once", s.maxActive, 1..6) { v -> hakobu.updateSettings { it.copy(maxActive = v) } }
@@ -184,7 +218,7 @@ fun SettingsScreen(hakobu: Hakobu, modifier: Modifier, onSignInToX: () -> Unit) 
                 modifier = Modifier.fillMaxWidth(),
             )
             Text(
-                "Files are saved to Download/Hakobu. Unfinished downloads that sit paused for more than a week may be cleaned up by Android.",
+                "Unfinished downloads that sit paused for more than a week may be cleaned up by Android.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

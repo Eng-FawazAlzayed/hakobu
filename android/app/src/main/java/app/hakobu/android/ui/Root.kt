@@ -57,17 +57,19 @@ fun HakobuRoot(hakobu: Hakobu, incoming: MutableStateFlow<Incoming?>, readTorren
         return problem == null
     }
 
-    // "Ask each time": debrid or the built-in torrent client.
+    // The start sheet: where to save, and debrid or the built-in torrent client.
     val asking by hakobu.pendingTorrents.collectAsState()
     asking.firstOrNull()?.let { p ->
-        TorrentRouteDialog(
-            name = p.name,
-            debrid = hakobu.settings.value.configuredDebrid() ?: app.hakobu.core.Route.REALDEBRID,
-            onPick = { route, remember ->
+        StartTorrentDialog(
+            hakobu, p,
+            onStart = { route, location, remember ->
                 hakobu.pendingTorrents.value = hakobu.pendingTorrents.value - p
-                if (remember) hakobu.updateSettings { it.copy(torrentRoute = route) }
+                if (remember) hakobu.updateSettings { s ->
+                    if (hakobu.canChooseRoute(s)) s.copy(torrentRoute = route, askLocation = false, defaultLocation = location.orEmpty())
+                    else s.copy(askLocation = false, defaultLocation = location.orEmpty())
+                }
                 scope.launch {
-                    when (val r = hakobu.startTorrent(p.source, p.name, p.bytes, route)) {
+                    when (val r = hakobu.startTorrent(p.source, p.name, p.bytes, route, location)) {
                         is Hakobu.StartResult.Problem -> android.widget.Toast.makeText(context, r.message, android.widget.Toast.LENGTH_LONG).show()
                         else -> tab = Tab.DOWNLOADS.ordinal
                     }

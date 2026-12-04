@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -74,6 +75,8 @@ import app.hakobu.core.LinkKind
 import app.hakobu.core.Route
 import app.hakobu.core.Status
 import coil3.compose.AsyncImage
+import androidx.compose.material.icons.filled.AutoFixHigh
+import androidx.compose.material.icons.filled.LocalLibrary
 import kotlinx.coroutines.launch
 
 /** Downloads split by how they travel: debrid (cloud first), BitTorrent on the device, and the rest. */
@@ -105,6 +108,7 @@ fun DownloadsScreen(hakobu: Hakobu, modifier: Modifier, onAddLinks: () -> Unit, 
     val context = LocalContext.current
     var confirmRemove by remember { mutableStateOf<DownloadItem?>(null) }
     var detailsId by remember { mutableStateOf<String?>(null) }
+    var scraping by remember { mutableStateOf<DownloadItem?>(null) }
     val snackbars = remember { SnackbarHostState() }
 
     fun open(item: DownloadItem) {
@@ -178,7 +182,7 @@ fun DownloadsScreen(hakobu: Hakobu, modifier: Modifier, onAddLinks: () -> Unit, 
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 8.dp),
             ) {
                 items(items, key = { it.id }) { item ->
-                    SwipeToReveal(onTrash = { trash(item) }) {
+                    Column { SwipeToReveal(onTrash = { trash(item) }) {
                         if (item.via == Route.P2P) P2pCard(
                             item = item,
                             onPause = { scope.launch { hakobu.manager.pause(item.id) } },
@@ -196,6 +200,8 @@ fun DownloadsScreen(hakobu: Hakobu, modifier: Modifier, onAddLinks: () -> Unit, 
                             onOpen = { open(item) },
                             onDetails = { detailsId = item.id },
                         )
+                    }
+                    if (canScrape(item, all)) ScrapeButton(item.scrapedAs) { scraping = item }
                     }
                 }
             }
@@ -217,6 +223,8 @@ fun DownloadsScreen(hakobu: Hakobu, modifier: Modifier, onAddLinks: () -> Unit, 
             onDismiss = { detailsId = null },
         )
     }
+
+    scraping?.let { item -> ScrapeDialog(hakobu, item, onDismiss = { scraping = null }) }
 
     confirmRemove?.let { item ->
         AlertDialog(
@@ -341,8 +349,32 @@ private fun statusLine(item: DownloadItem): String {
         Status.RESOLVING -> "${item.via.label}: ${item.remoteState ?: "starting"}" + (if (item.remoteProgress > 0) " · $pct" else "") +
             (if (item.speed > 0) " · ${formatSpeed(item.speed)}" else "")
         Status.PAUSED -> "Paused" + (if ((item.size ?: 0) > 0) " · $pct of ${formatBytes(item.size)}" else "")
-        Status.COMPLETED -> formatBytes(item.size) + " · Saved to Download/Hakobu"
+        Status.COMPLETED -> formatBytes(item.size) + " · Saved to " + app.hakobu.android.MediaStoreFileStore.label(item.location)
         Status.FAILED -> item.error ?: "Failed"
         Status.HANDED_OFF -> "${item.via.label} finished · ${item.childIds.size} file${if (item.childIds.size == 1) "" else "s"}"
+    }
+}
+
+/** Under a finished download: "Make scrapable", or the library name once it's done. */
+@Composable
+private fun ScrapeButton(scrapedAs: String?, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(start = 8.dp, top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (scrapedAs != null) {
+            Icon(Icons.Filled.LocalLibrary, null, tint = HakobuGold, modifier = Modifier.size(16.dp))
+            Text("  Library: $scrapedAs", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            TextButton(onClick = onClick) { Text("Rename again", color = HakobuGold) }
+        } else {
+            Spacer(Modifier.weight(1f))
+            androidx.compose.material3.FilledTonalButton(
+                onClick = onClick,
+                colors = androidx.compose.material3.ButtonDefaults.filledTonalButtonColors(containerColor = HakobuGold.copy(alpha = 0.18f), contentColor = HakobuGold),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp, vertical = 4.dp),
+                modifier = Modifier.height(34.dp),
+            ) {
+                Icon(Icons.Filled.AutoFixHigh, null, modifier = Modifier.size(16.dp))
+                Text("  Make scrapable", style = MaterialTheme.typography.labelLarge)
+            }
+        }
     }
 }
