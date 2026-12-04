@@ -9,6 +9,7 @@ class KeyFileTest {
     fun readsBothKeysInCommonSpellings() {
         val k = KeyFile.parse("﻿# my keys\r\nexport REALDEBRID_TOKEN=\"abc123\"\r\n\r\ntorbox_api_key = 'tb-9'\r\nOTHER=x\r\n")
         assertEquals(ImportedKeys("abc123", "tb-9"), k)
+        assertEquals("tm-1", KeyFile.parse("TMDB_API_KEY=tm-1").tmdb)
     }
 
     @Test

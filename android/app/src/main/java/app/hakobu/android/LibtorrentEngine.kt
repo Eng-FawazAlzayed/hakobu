@@ -4,6 +4,7 @@ import android.content.Context
 import app.hakobu.core.DownloadItem
 import app.hakobu.core.FileStore
 import app.hakobu.core.MediaFile
+import app.hakobu.core.TorrentLayout
 import app.hakobu.core.Names
 import app.hakobu.core.TorrentEngine
 import app.hakobu.core.TorrentProgress
@@ -99,10 +100,13 @@ class LibtorrentEngine(private val context: Context, private val store: FileStor
                 delay(1000)
             }
             val info = handle.torrentFile()!!
-            onProgress(TorrentProgress(info.name(), info.totalSize(), info.totalSize(), 0, 0, 0, "saving"))
-            // Done: stop sharing and move the files to Download/Hakobu/<torrent name>/.
+            val total = info.totalSize()
+            // Copy the name and file list first: they belong to the session and are freed once the torrent is removed.
+            val layout = withContext(Dispatchers.IO) { info.files().let { fs -> TorrentLayout.of(info.name(), fs.numFiles()) { i -> fs.filePath(i) } } }
+            onProgress(TorrentProgress(layout.name, total, total, 0, 0, 0, "saving"))
+            // Done: stop sharing and move the files to <save folder>/<torrent name>/.
             withContext(Dispatchers.IO) { sm.remove(handle) }
-            return withContext(Dispatchers.IO) { moveToStore(item, info, dir) }
+            return withContext(Dispatchers.IO) { moveToStore(item, layout, dir) }
         } catch (e: CancellationException) {
             // Pause: drop the torrent from the session but keep its data; resuming re-checks what's there.
             withContext(NonCancellable + Dispatchers.IO) { runCatching { if (handle.isValid) sm.remove(handle) } }
@@ -113,25 +117,15 @@ class LibtorrentEngine(private val context: Context, private val store: FileStor
         }
     }
 
-    private fun moveToStore(item: DownloadItem, info: TorrentInfo, dir: File): List<MediaFile> {
-        val fs = info.files()
-        val single = fs.numFiles() == 1
-        val torrentName = info.name()
-        val top = Names.sanitize(
-            if (single) torrentName.substringBeforeLast('.', torrentName).takeIf { it.isNotBlank() } ?: torrentName else torrentName
-        )
+    private fun moveToStore(item: DownloadItem, layout: TorrentLayout, dir: File): List<MediaFile> {
         val out = mutableListOf<MediaFile>()
-        for (i in 0 until fs.numFiles()) {
-            val rel = fs.filePath(i) // "<torrent name>/sub/file" for multi-file torrents, "file" for single files
-            val src = File(dir, rel)
+        for (t in layout.targets(item.folder)) {
+            val src = File(dir, t.path)
             if (!src.exists()) continue // padding files or files that were skipped
-            val parts = rel.split('/', '\\').filter { it.isNotEmpty() }
-            val inner = if (!single && parts.size > 1 && parts[0] == torrentName) parts.drop(1) else parts
-            val folder = (listOf(item.folder, top) + inner.dropLast(1).map { Names.sanitize(it) }).filter { it.isNotEmpty() }.joinToString("/")
-            val stored = store.create(folder, Names.sanitize(inner.last()), item.location)
+            val stored = store.create(t.folder, t.name, item.location)
             store.open(stored.ref).use { ch -> FileInputStream(src).channel.use { inp -> var pos = 0L; val n = inp.size(); while (pos < n) pos += ch.transferFrom(inp, pos, n - pos) } }
             val ref = store.finish(stored.ref)
-            out.add(MediaFile(ref, stored.name, src.length(), folder))
+            out.add(MediaFile(ref, stored.name, src.length(), t.folder))
             src.delete()
         }
         dir.deleteRecursively()
