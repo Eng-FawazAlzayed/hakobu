@@ -164,11 +164,13 @@ fun SearchScreen(hakobu: Hakobu, state: SearchState, modifier: Modifier, onHoste
             return
         }
         scope.launch {
-            val problem = hakobu.startTorrent(magnet ?: torrent!!, r.name)
-            if (problem != null) Toast.makeText(context, problem, Toast.LENGTH_LONG).show()
-            else {
-                state.started[key] = true
-                Toast.makeText(context, "Downloading: ${r.name}", Toast.LENGTH_SHORT).show()
+            when (val res = hakobu.startTorrent(magnet ?: torrent!!, r.name)) {
+                is Hakobu.StartResult.Problem -> Toast.makeText(context, res.message, Toast.LENGTH_LONG).show()
+                Hakobu.StartResult.Asking -> state.started[key] = true
+                Hakobu.StartResult.Started -> {
+                    state.started[key] = true
+                    Toast.makeText(context, "Downloading: ${r.name}", Toast.LENGTH_SHORT).show()
+                }
             }
         }
     }
@@ -207,7 +209,7 @@ fun SearchScreen(hakobu: Hakobu, state: SearchState, modifier: Modifier, onHoste
             ) { managing = true }
             state.searchedFor == null -> EmptyState(
                 "Find something to download",
-                "Searching ${plugins.count { it.enabled }} source${if (plugins.count { it.enabled } == 1) "" else "s"}. Tap a result and it goes to ${settings.configuredDebrid()?.label ?: "your debrid service"}, then straight to this device.",
+                "Searching ${plugins.count { it.enabled }} source${if (plugins.count { it.enabled } == 1) "" else "s"}. Tap a result and it downloads straight to this device, through ${settings.configuredDebrid()?.label ?: "the torrent client"}${if (settings.configuredDebrid() != null) " or the torrent client" else ""}.",
                 null,
             ) {}
             else -> {

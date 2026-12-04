@@ -71,6 +71,7 @@ class DownloadManager(
     },
     private val onFinished: (DownloadItem) -> Unit = {},
     private val mediaEngine: MediaEngine? = null,
+    private val torrentEngine: TorrentEngine? = null,
     private val tickMs: Long = 500,
 ) {
     private val state = Dispatchers.IO.limitedParallelism(1)
@@ -129,7 +130,11 @@ class DownloadManager(
         val s = settings
         return when (link.kind) {
             LinkKind.MEDIA -> if (mediaEngine != null) Route.YTDLP else null
-            LinkKind.TORRENT -> if (s.torrentRoute == Route.AUTO || s.torrentRoute == Route.P2P) s.configuredDebrid() else s.torrentRoute
+            LinkKind.TORRENT -> when {
+                s.torrentRoute == Route.P2P && torrentEngine != null -> Route.P2P
+                s.torrentRoute == Route.TORBOX || s.torrentRoute == Route.REALDEBRID -> s.torrentRoute
+                else -> s.configuredDebrid() ?: if (torrentEngine != null) Route.P2P else null
+            }
             LinkKind.HTTP -> {
                 if (s.httpRoute != Route.AUTO) return s.httpRoute
                 val configured = hosters.providersFor(link.source).filter {
@@ -149,7 +154,8 @@ class DownloadManager(
         link.kind == LinkKind.MEDIA -> null
         via == Route.TORBOX && !settings.hasTorBox -> "Add your TorBox API key in Settings."
         via == Route.REALDEBRID && !settings.hasRealDebrid -> "Add your Real-Debrid token in Settings."
-        link.kind == LinkKind.TORRENT && !via.isDebrid -> "Torrents need TorBox or Real-Debrid for now (P2P is coming). Add a key in Settings."
+        link.kind == LinkKind.TORRENT && via == Route.P2P && torrentEngine != null -> null
+        link.kind == LinkKind.TORRENT && !via.isDebrid -> "Torrents need TorBox, Real-Debrid or the built-in torrent client."
         else -> null
     }
 
@@ -217,6 +223,7 @@ class DownloadManager(
         it.status = Status.PAUSED // set first so the cancelled job knows it was a pause
         jobs.remove(it.id)?.cancelAndJoin()
         it.speed = 0
+        it.peers = 0
         if (it.via == Route.DIRECT) it.downloaded = it.segments.sumOf { s -> s.done }
     }
 
@@ -268,6 +275,8 @@ class DownloadManager(
             withContext(Dispatchers.IO) { runCatching { store.delete(ref) } }
         }
         if (it.via == Route.YTDLP && !finished) withContext(Dispatchers.IO) { runCatching { mediaEngine?.discard(id) } }
+        if (it.via == Route.P2P && !finished) withContext(Dispatchers.IO) { runCatching { torrentEngine?.discard(id) } }
+        if (it.via == Route.P2P && finished && deleteFile) withContext(Dispatchers.IO) { it.fileRefs.forEach { r -> runCatching { store.delete(r) } } }
         items.remove(id)
         wanted.remove(id)
     }
@@ -296,6 +305,7 @@ class DownloadManager(
             if (it.status != Status.QUEUED) continue
             if (it.isPackage) continue // its files do the work
             if (it.via.isDebrid) startDebrid(it)
+            else if (it.via == Route.P2P) startP2p(it) // libtorrent runs its own queue
             else if (active < settings.maxActive) {
                 active++
                 if (it.via == Route.YTDLP) startMedia(it) else startHttp(it)
@@ -362,6 +372,51 @@ class DownloadManager(
             } catch (e: Exception) {
                 fail(it, e)
                 it.error = MediaFormats.friendlyError(e.message)
+            } finally {
+                if (jobs[it.id] == coroutineContext[Job]) jobs.remove(it.id)
+                dirty = true
+                schedule()
+                publish()
+            }
+        }
+    }
+
+    private fun startP2p(it: DownloadItem) {
+        val engine = torrentEngine ?: return fail(it, IllegalStateException("The torrent client isn't available in this build."))
+        it.status = Status.ACTIVE
+        it.error = null
+        jobs[it.id] = scope.launch {
+            try {
+                val bytes = it.torrentB64?.let { b -> Base64.getDecoder().decode(b) }
+                    ?: if (it.source.startsWith("http", ignoreCase = true)) fetchBytes(it.source) else null
+                val files = engine.download(it, bytes) { p ->
+                    scope.launch {
+                        if (it.status != Status.ACTIVE) return@launch
+                        if (p.name != null && (it.name == it.source || it.name == LinkParser.infoHashFromMagnet(it.source) || it.name.startsWith("magnet:"))) it.name = p.name
+                        it.downloaded = p.done
+                        it.size = p.total
+                        it.speed = p.speed
+                        it.peers = p.peers
+                        it.seeds = p.seeds
+                        it.remoteState = p.state
+                    }
+                }
+                if (files.isEmpty()) throw IllegalStateException("The torrent finished without files")
+                it.storeRef = files[0].ref
+                it.fileRefs = files.map { f -> f.ref }
+                it.fileCount = files.size
+                it.size = files.sumOf { f -> f.size ?: 0 }.takeIf { s -> s > 0 } ?: it.size
+                it.downloaded = it.size ?: it.downloaded
+                it.remoteState = null
+                it.status = Status.COMPLETED
+                it.finishedAt = System.currentTimeMillis()
+                it.speed = 0
+                it.peers = 0
+                runCatching { onFinished(it.copy()) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                fail(it, e)
             } finally {
                 if (jobs[it.id] == coroutineContext[Job]) jobs.remove(it.id)
                 dirty = true

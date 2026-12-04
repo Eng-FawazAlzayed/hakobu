@@ -201,3 +201,69 @@ private fun summary(item: DownloadItem): String {
         }
     }.joinToString(" · ")
 }
+
+/** A torrent downloading over BitTorrent on the device: one bar, with peers. */
+@Composable
+fun P2pCard(item: DownloadItem, onPause: () -> Unit, onResume: () -> Unit, onDetails: () -> Unit) {
+    Card(
+        onClick = onDetails,
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+    ) {
+        Column(Modifier.padding(start = 16.dp, end = 6.dp, top = 12.dp, bottom = 14.dp)) {
+            Row(verticalAlignment = Alignment.Top) {
+                Column(Modifier.weight(1f).padding(top = 2.dp)) {
+                    Text(item.name, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(2.dp))
+                    val sub = when (item.status) {
+                        Status.FAILED -> item.error ?: "Failed"
+                        Status.COMPLETED -> "${item.fileCount} file${if (item.fileCount == 1) "" else "s"} · ${formatBytes(item.size)} · Download/Hakobu"
+                        else -> listOfNotNull("Torrent", item.size?.let { "${formatBytes(item.downloaded)} of ${formatBytes(it)}" }).joinToString(" · ")
+                    }
+                    Text(sub, style = MaterialTheme.typography.bodySmall, maxLines = 3, overflow = TextOverflow.Ellipsis,
+                        color = if (item.status == Status.FAILED) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                when (item.status) {
+                    Status.ACTIVE, Status.QUEUED, Status.RESOLVING -> IconButton(onClick = onPause) { Icon(Icons.Filled.Pause, "Pause") }
+                    Status.PAUSED -> IconButton(onClick = onResume) { Icon(Icons.Filled.PlayArrow, "Resume") }
+                    Status.FAILED -> IconButton(onClick = onResume) { Icon(Icons.Filled.Refresh, "Retry") }
+                    Status.COMPLETED, Status.HANDED_OFF -> Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                        Icon(Icons.Filled.TaskAlt, "Done", tint = DeviceGreen)
+                    }
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            Column(Modifier.padding(end = 10.dp)) {
+                val total = item.size
+                val detail = when (item.status) {
+                    Status.COMPLETED -> "Saved"
+                    Status.PAUSED -> "Paused · ${pct(item.progress)}"
+                    Status.QUEUED -> "Waiting"
+                    Status.FAILED -> "Stopped"
+                    else -> when (item.remoteState) {
+                        "metadata" -> "Finding peers · ${item.peers} connected"
+                        "checking" -> "Checking files"
+                        "saving" -> "Moving to Download/Hakobu"
+                        else -> buildList {
+                            if (total != null) add(pct(item.progress))
+                            if (item.speed > 0) add(formatSpeed(item.speed))
+                            add("${item.peers} peers (${item.seeds} seeds)")
+                            if (total != null) formatEta(total - item.downloaded, item.speed)?.let { add(it) }
+                        }.joinToString(" · ")
+                    }
+                }
+                Lane(
+                    icon = Icons.Filled.PhoneAndroid,
+                    label = "BitTorrent",
+                    detail = detail,
+                    progress = item.progress.toFloat(),
+                    indeterminate = item.status == Status.ACTIVE && (total == null || item.remoteState == "checking" || item.remoteState == "saving"),
+                    color = DeviceGreen,
+                    dim = false,
+                )
+            }
+        }
+    }
+}

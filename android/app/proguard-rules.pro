@@ -21,3 +21,7 @@
 # zip extra-field classes by reflection. R8 stripped them and the first media download crashed.
 -keep class org.apache.commons.compress.** { *; }
 -dontwarn org.apache.commons.compress.**
+
+# libtorrent4j: JNI bindings are looked up by name (same rule as LibreTorrent).
+-keep class org.libtorrent4j.swig.libtorrent_jni {*;}
+-keep class org.libtorrent4j.swig.** { *; }

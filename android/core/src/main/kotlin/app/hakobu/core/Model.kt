@@ -66,6 +66,11 @@ data class DownloadItem(
     var deviceDownloaded: Long = 0,
     var deviceSize: Long? = null,
     var deviceSpeed: Long = 0,
+    /** P2P torrents: connected peers and seeds. */
+    var peers: Int = 0,
+    /** Finished P2P torrents: every saved file (for "delete files"). */
+    var fileRefs: List<String> = emptyList(),
+    var seeds: Int = 0,
 ) {
     /** A torrent whose files are downloading (or done) on the device: one card, two bars. */
     val isPackage: Boolean get() = childIds.isNotEmpty()
@@ -96,7 +101,7 @@ data class Settings(
     val speedLimitKB: Int = 0,
     /** Route for links with no explicit choice: AUTO picks a debrid service for hoster links. */
     val httpRoute: Route = Route.AUTO,
-    /** Torrents need a debrid service until P2P lands on Android; AUTO = the preferred configured one. */
+    /** Where torrents go: AUTO = ask each time when both debrid and P2P are possible, else whichever is. */
     val torrentRoute: Route = Route.AUTO,
     val preferredDebrid: Route = Route.TORBOX,
     val torboxKey: String = "",

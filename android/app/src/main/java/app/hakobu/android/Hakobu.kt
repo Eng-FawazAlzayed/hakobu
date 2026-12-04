@@ -54,6 +54,9 @@ class Hakobu(private val context: Context) {
 
     val media = YtDlpEngine(context, store, client, xAccount)
 
+    /** BitTorrent on the device (LibreTorrent-style libtorrent session). */
+    val torrents = LibtorrentEngine(context, store)
+
     val manager = DownloadManager(
         client = client,
         store = store,
@@ -62,22 +65,39 @@ class Hakobu(private val context: Context) {
         initialSettings = _settings.value,
         onFinished = { item -> Notifications.finished(context, item) },
         mediaEngine = media,
+        torrentEngine = torrents,
     )
 
     /** Search plugins (Unchained format). None are bundled; the user adds a repository or a plugin file. */
     val plugins = PluginStore(File(context.filesDir, "plugins"), client)
     val search = PluginSearchEngine(client)
 
+    /** A torrent waiting for the user to pick debrid or P2P (when Settings says "Ask each time"). */
+    data class PendingTorrent(val source: String, val name: String, val bytes: ByteArray?)
+
+    val pendingTorrents = MutableStateFlow<List<PendingTorrent>>(emptyList())
+
+    sealed interface StartResult {
+        data object Started : StartResult
+        data object Asking : StartResult
+        data class Problem(val message: String) : StartResult
+    }
+
     /**
-     * A magnet, a .torrent file or a link to one: start it right away when a debrid service is set up.
-     * Returns why it can't start, or null when it was added.
+     * A magnet, a .torrent file or a link to one: start it right away. [route] null = follow Settings, which may mean
+     * asking the user first (debrid or the built-in torrent client).
      */
-    suspend fun startTorrent(source: String, name: String, torrentBytes: ByteArray? = null): String? {
+    suspend fun startTorrent(source: String, name: String, torrentBytes: ByteArray? = null, route: Route? = null): StartResult {
         val link = ParsedLink(LinkKind.TORRENT, source, name, infoHash = app.hakobu.core.LinkParser.infoHashFromMagnet(source))
-        val route = manager.defaultRoute(link) ?: return "Add your Real-Debrid token or TorBox key in Settings first."
-        manager.blocker(link, route)?.let { return it }
-        manager.add(listOf(AddRequest(link = link, via = route, torrentBytes = torrentBytes)))
-        return null
+        val s = settings.value
+        if (route == null && s.torrentRoute == Route.AUTO && s.configuredDebrid() != null) {
+            pendingTorrents.value = pendingTorrents.value + PendingTorrent(source, name, torrentBytes)
+            return StartResult.Asking
+        }
+        val via = route ?: manager.defaultRoute(link) ?: return StartResult.Problem("Add your Real-Debrid token or TorBox key in Settings, or pick the torrent client.")
+        manager.blocker(link, via)?.let { return StartResult.Problem(it) }
+        manager.add(listOf(AddRequest(link = link, via = via, torrentBytes = torrentBytes)))
+        return StartResult.Started
     }
 
     init {

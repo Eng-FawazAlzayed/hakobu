@@ -46,17 +46,42 @@ fun HakobuRoot(hakobu: Hakobu, incoming: MutableStateFlow<Incoming?>, readTorren
     /** Magnets and .torrent files skip the LinkGrabber: they go to the debrid service and on to the device. */
     suspend fun startTorrents(items: List<Triple<String, String, ByteArray?>>): Boolean {
         var problem: String? = null
-        for ((source, name, bytes) in items) problem = hakobu.startTorrent(source, name, bytes) ?: problem
+        var started = false
+        for ((source, name, bytes) in items) when (val r = hakobu.startTorrent(source, name, bytes)) {
+            is Hakobu.StartResult.Problem -> problem = r.message
+            Hakobu.StartResult.Started -> started = true
+            Hakobu.StartResult.Asking -> {}
+        }
         if (problem != null) android.widget.Toast.makeText(context, problem, android.widget.Toast.LENGTH_LONG).show()
+        if (started) tab = Tab.DOWNLOADS.ordinal
         return problem == null
+    }
+
+    // "Ask each time": debrid or the built-in torrent client.
+    val asking by hakobu.pendingTorrents.collectAsState()
+    asking.firstOrNull()?.let { p ->
+        TorrentRouteDialog(
+            name = p.name,
+            debrid = hakobu.settings.value.configuredDebrid() ?: app.hakobu.core.Route.REALDEBRID,
+            onPick = { route, remember ->
+                hakobu.pendingTorrents.value = hakobu.pendingTorrents.value - p
+                if (remember) hakobu.updateSettings { it.copy(torrentRoute = route) }
+                scope.launch {
+                    when (val r = hakobu.startTorrent(p.source, p.name, p.bytes, route)) {
+                        is Hakobu.StartResult.Problem -> android.widget.Toast.makeText(context, r.message, android.widget.Toast.LENGTH_LONG).show()
+                        else -> tab = Tab.DOWNLOADS.ordinal
+                    }
+                }
+            },
+            onDismiss = { hakobu.pendingTorrents.value = hakobu.pendingTorrents.value - p },
+        )
     }
 
     fun takeText(text: String) {
         val links = LinkParser.parse(text)
         if (links.isNotEmpty() && links.all { it.kind == LinkKind.TORRENT }) {
             scope.launch {
-                if (startTorrents(links.map { Triple(it.source, it.name, null) })) tab = Tab.DOWNLOADS.ordinal
-                else { grabber.appendText(text); tab = Tab.LINKS.ordinal }
+                if (!startTorrents(links.map { Triple(it.source, it.name, null) })) { grabber.appendText(text); tab = Tab.LINKS.ordinal }
             }
             return
         }
@@ -77,8 +102,7 @@ fun HakobuRoot(hakobu: Hakobu, incoming: MutableStateFlow<Incoming?>, readTorren
         when (val p = pending) {
             is Incoming.Text -> takeText(p.text)
             is Incoming.Torrent -> {
-                if (startTorrents(listOf(Triple("file:${p.name}", p.name.removeSuffix(".torrent"), p.bytes)))) tab = Tab.DOWNLOADS.ordinal
-                else {
+                if (!startTorrents(listOf(Triple("file:${p.name}", p.name.removeSuffix(".torrent"), p.bytes)))) {
                     grabber.addTorrent(p.name, p.bytes)
                     tab = Tab.LINKS.ordinal
                 }

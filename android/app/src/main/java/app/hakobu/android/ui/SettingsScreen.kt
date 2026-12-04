@@ -144,6 +144,30 @@ fun SettingsScreen(hakobu: Hakobu, modifier: Modifier, onSignInToX: () -> Unit) 
             }
         }
 
+        Section("Torrents") {
+            Text(
+                "Debrid downloads the torrent in the cloud first, then to this device (fast, needs a key). Torrent downloads it from other peers right on this device, with the built-in client (libtorrent, set up like LibreTorrent).",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text("Magnets and .torrent files go to", style = MaterialTheme.typography.labelLarge)
+            val opts = listOf(Route.AUTO to "Ask", (s.configuredDebrid() ?: s.preferredDebrid) to "Debrid", Route.P2P to "Torrent")
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                opts.forEachIndexed { i, (r, label) ->
+                    val selected = when (r) {
+                        Route.AUTO -> s.torrentRoute == Route.AUTO
+                        Route.P2P -> s.torrentRoute == Route.P2P
+                        else -> s.torrentRoute.isDebrid
+                    }
+                    SegmentedButton(
+                        selected = selected,
+                        onClick = { hakobu.updateSettings { it.copy(torrentRoute = r) } },
+                        shape = SegmentedButtonDefaults.itemShape(i, opts.size),
+                    ) { Text(label) }
+                }
+            }
+        }
+
         Section("Downloads") {
             SliderSetting("Connections per download", s.connectionsPerDownload, 1..16) { v -> hakobu.updateSettings { it.copy(connectionsPerDownload = v) } }
             SliderSetting("Downloads at once", s.maxActive, 1..6) { v -> hakobu.updateSettings { it.copy(maxActive = v) } }
@@ -169,7 +193,7 @@ fun SettingsScreen(hakobu: Hakobu, modifier: Modifier, onSignInToX: () -> Unit) 
         Section("About") {
             Text("Hakobu ${BuildConfig.VERSION_NAME} for Android", style = MaterialTheme.typography.bodyMedium)
             Text(
-                "Videos and music via yt-dlp, plus direct links, hoster links and torrents through TorBox or Real-Debrid. Torrent search uses Unchained-format plugins; the search engine and Real-Debrid flow are ported from Unchained by LivingWithHippos (GPL-3.0).",
+                "Videos and music via yt-dlp, plus direct links, hoster links and torrents through TorBox or Real-Debrid. Torrent search uses Unchained-format plugins; the search engine and Real-Debrid flow are ported from Unchained by LivingWithHippos (GPL-3.0). The torrent client uses libtorrent4j with LibreTorrent's session setup (Yaroslav Pronin, GPL-3.0).",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

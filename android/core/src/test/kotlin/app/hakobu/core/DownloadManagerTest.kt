@@ -65,7 +65,7 @@ class DownloadManagerTest {
         tmp.deleteRecursively()
     }
 
-    private fun manager(provider: DebridProvider? = null, settings: Settings = Settings(connectionsPerDownload = 4), media: MediaEngine? = null) = DownloadManager(
+    private fun manager(provider: DebridProvider? = null, settings: Settings = Settings(connectionsPerDownload = 4), media: MediaEngine? = null, torrents: TorrentEngine? = null) = DownloadManager(
         client = client,
         store = LocalFileStore(File(tmp, "dl")),
         stateFile = File(tmp, "state.json"),
@@ -74,6 +74,7 @@ class DownloadManagerTest {
         providerFactory = { _, _ -> provider ?: error("no provider") },
         tickMs = 50,
         mediaEngine = media,
+        torrentEngine = torrents,
     )
 
     private suspend fun DownloadManager.waitFor(what: String, ms: Long = 30_000, cond: (List<DownloadItem>) -> Boolean) {
@@ -224,6 +225,55 @@ class DownloadManagerTest {
         assertTrue(m2.itemsFlow.value.isEmpty(), "removing the torrent removes its files from the list")
         assertTrue(!File(tmp, "dl/Pack/big.bin").exists())
         m2.close()
+    }
+
+    private class FakeP2p : TorrentEngine {
+        val calls = mutableListOf<String>()
+        val discarded = mutableListOf<String>()
+        @Volatile var hold = true
+        override suspend fun download(item: DownloadItem, torrent: ByteArray?, onProgress: (TorrentProgress) -> Unit): List<MediaFile> {
+            synchronized(calls) { calls.add(item.source) }
+            onProgress(TorrentProgress("Big Buck Bunny", 50, 100, 10, 7, 3, "downloading"))
+            while (hold) delay(20)
+            onProgress(TorrentProgress("Big Buck Bunny", 100, 100, 0, 0, 0, "saving"))
+            return listOf(MediaFile("ref-a", "a.mkv", 60), MediaFile("ref-b", "b.srt", 40))
+        }
+        override fun discard(id: String) { discarded.add(id) }
+    }
+
+    @Test
+    fun p2pTorrentsUseTheBuiltInClientWhenChosen() = runBlocking {
+        val p2p = FakeP2p()
+        val m = manager(settings = Settings(realdebridToken = "t", torrentRoute = Route.P2P), torrents = p2p)
+        assertEquals(Route.P2P, m.defaultRoute(magnet))
+        m.start()
+        val item = m.add(listOf(AddRequest(magnet)))[0]
+        assertEquals(Route.P2P, item.via)
+        m.waitFor("progress") { it[0].downloaded == 50L && it[0].peers == 7 }
+        assertEquals("Big Buck Bunny", m.itemsFlow.value[0].name)
+        assertEquals(0.5, m.itemsFlow.value[0].progress)
+        m.pause(item.id)
+        assertEquals(Status.PAUSED, m.itemsFlow.value[0].status)
+        m.resume(item.id)
+        m.waitFor("running again") { it[0].status == Status.ACTIVE && p2p.calls.size == 2 }
+        p2p.hold = false
+        m.waitFor("done") { it[0].status == Status.COMPLETED }
+        assertEquals(2, m.itemsFlow.value[0].fileCount)
+        assertEquals(100L, m.itemsFlow.value[0].size)
+        m.close()
+    }
+
+    @Test
+    fun p2pIsTheFallbackWithoutDebridAndCancellingDiscardsData() = runBlocking {
+        val p2p = FakeP2p()
+        val m = manager(settings = Settings(), torrents = p2p)
+        assertEquals(Route.P2P, m.defaultRoute(magnet))
+        m.start()
+        val item = m.add(listOf(AddRequest(magnet)))[0]
+        m.waitFor("started") { it[0].status == Status.ACTIVE && p2p.calls.isNotEmpty() }
+        m.remove(item.id, deleteFile = false)
+        assertEquals(listOf(item.id), p2p.discarded)
+        m.close()
     }
 
     @Test

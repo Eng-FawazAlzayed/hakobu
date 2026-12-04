@@ -67,6 +67,8 @@ import androidx.compose.ui.unit.dp
 import app.hakobu.android.Hakobu
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.FileOpen
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import app.hakobu.core.DownloadItem
 import app.hakobu.core.LinkKind
 import app.hakobu.core.Route
@@ -74,14 +76,31 @@ import app.hakobu.core.Status
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.launch
 
+/** Downloads split by how they travel: debrid (cloud first), BitTorrent on the device, and the rest. */
+private enum class Section(val label: String, val empty: String) {
+    ALL("All", ""),
+    DEBRID("Debrid", "Nothing from Real-Debrid or TorBox yet."),
+    TORRENTS("Torrents", "No torrents downloading on this device yet."),
+    OTHER("Media & files", "No videos or direct files yet.");
+
+    fun matches(i: DownloadItem) = when (this) {
+        ALL -> true
+        DEBRID -> i.via.isDebrid
+        TORRENTS -> i.via == Route.P2P
+        OTHER -> !i.via.isDebrid && i.via != Route.P2P
+    }
+}
+
 @Composable
 fun DownloadsScreen(hakobu: Hakobu, modifier: Modifier, onAddLinks: () -> Unit, onPaste: () -> Unit = {}, onOpenTorrent: () -> Unit = {}) {
     val all by hakobu.manager.itemsFlow.collectAsState()
+    var section by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(Section.ALL) }
     // A torrent's files show inside its card, not as rows of their own.
-    val items = remember(all) {
+    val top = remember(all) {
         val ids = all.mapTo(HashSet()) { it.id }
         all.filter { it.parentId == null || it.parentId !in ids }
     }
+    val items = remember(top, section) { top.filter { section.matches(it) } }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     var confirmRemove by remember { mutableStateOf<DownloadItem?>(null) }
@@ -120,7 +139,25 @@ fun DownloadsScreen(hakobu: Hakobu, modifier: Modifier, onAddLinks: () -> Unit, 
             }
         }
 
-        if (items.isEmpty()) {
+        if (top.isNotEmpty()) Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Section.entries.forEach { s ->
+                val n = top.count { s.matches(it) }
+                androidx.compose.material3.FilterChip(
+                    selected = section == s,
+                    onClick = { section = s },
+                    label = { Text(if (s == Section.ALL) s.label else "${s.label} $n") },
+                )
+            }
+        }
+
+        if (items.isEmpty() && top.isNotEmpty()) {
+            Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
+                Text(section.empty, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        } else if (items.isEmpty()) {
             Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text("Nothing here yet", style = MaterialTheme.typography.titleMedium)
@@ -142,7 +179,12 @@ fun DownloadsScreen(hakobu: Hakobu, modifier: Modifier, onAddLinks: () -> Unit, 
             ) {
                 items(items, key = { it.id }) { item ->
                     SwipeToReveal(onTrash = { trash(item) }) {
-                        if (item.kind == LinkKind.TORRENT && item.via.isDebrid) TorrentCard(
+                        if (item.via == Route.P2P) P2pCard(
+                            item = item,
+                            onPause = { scope.launch { hakobu.manager.pause(item.id) } },
+                            onResume = { scope.launch { hakobu.manager.resume(item.id) } },
+                            onDetails = { detailsId = item.id },
+                        ) else if (item.kind == LinkKind.TORRENT && item.via.isDebrid) TorrentCard(
                             item = item,
                             onPause = { scope.launch { hakobu.manager.pause(item.id) } },
                             onResume = { scope.launch { hakobu.manager.resume(item.id) } },
@@ -192,11 +234,11 @@ fun DownloadsScreen(hakobu: Hakobu, modifier: Modifier, onAddLinks: () -> Unit, 
                             }
                         }
                     }) { Text("Remove from list") }
-                    if (item.storeRef != null || item.isPackage) {
+                    if (item.storeRef != null || item.isPackage || item.fileRefs.isNotEmpty()) {
                         TextButton(onClick = {
                             confirmRemove = null
                             scope.launch { hakobu.manager.remove(item.id, true) }
-                        }) { Text(if (item.isPackage) "Also delete its files" else "Also delete the file", color = MaterialTheme.colorScheme.error) }
+                        }) { Text(if (item.isPackage || item.fileCount > 1) "Also delete its files" else "Also delete the file", color = MaterialTheme.colorScheme.error) }
                     }
                     TextButton(onClick = { confirmRemove = null }) { Text("Cancel") }
                 }
