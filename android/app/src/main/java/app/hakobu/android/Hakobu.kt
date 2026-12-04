@@ -95,7 +95,7 @@ class Hakobu(private val context: Context) {
      * A magnet, a .torrent file or a link to one. [route] null = not confirmed yet: the start sheet asks where
      * to save (and debrid or P2P) when Settings say so; otherwise it starts right away in the default folder.
      */
-    suspend fun startTorrent(source: String, name: String, torrentBytes: ByteArray? = null, route: Route? = null, location: String? = null, wanted: Set<String>? = null): StartResult {
+    suspend fun startTorrent(source: String, name: String, torrentBytes: ByteArray? = null, route: Route? = null, location: String? = null): StartResult {
         val link = ParsedLink(LinkKind.TORRENT, source, name, infoHash = app.hakobu.core.LinkParser.infoHashFromMagnet(source))
         val s = settings.value
         if (route == null && (s.askLocation || canChooseRoute(s))) {
@@ -105,16 +105,8 @@ class Hakobu(private val context: Context) {
         val via = route ?: manager.defaultRoute(link) ?: return StartResult.Problem("Add your Real-Debrid token or TorBox key in Settings, or pick the torrent client.")
         manager.blocker(link, via)?.let { return StartResult.Problem(it) }
         val where = location ?: s.defaultLocation.ifEmpty { null }
-        manager.add(listOf(AddRequest(link = link, via = via, torrentBytes = torrentBytes, location = where, wantedFiles = wanted)))
+        manager.add(listOf(AddRequest(link = link, via = via, torrentBytes = torrentBytes, location = where)))
         return StartResult.Started
-    }
-
-    /** A torrent's file list for the picker (a magnet's metadata comes from the swarm, up to a minute). */
-    suspend fun torrentFiles(source: String, bytes: ByteArray?): app.hakobu.core.TorrentMeta {
-        val b = bytes ?: if (source.startsWith("http", ignoreCase = true)) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            client.newCall(okhttp3.Request.Builder().url(source).build()).execute().use { r -> if (!r.isSuccessful) error("Couldn't fetch the .torrent (HTTP ${r.code})"); r.body!!.bytes() }
-        } else null
-        return torrents.metadata(source.takeIf { b == null }, b)
     }
 
     /** Keep access to a folder picked with the system picker across restarts. */

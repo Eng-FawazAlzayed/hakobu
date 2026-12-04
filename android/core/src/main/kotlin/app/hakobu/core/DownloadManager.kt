@@ -185,7 +185,6 @@ class DownloadManager(
                 suggestedName = r.suggestedName,
                 headers = r.headers,
                 torrentB64 = r.torrentBytes?.let { Base64.getEncoder().encodeToString(it) },
-                wantedFiles = r.wantedFiles?.toList(),
                 mediaFormat = fmt,
                 mediaQuality = quality,
                 thumbnail = r.thumbnail,
@@ -468,7 +467,7 @@ class DownloadManager(
                 val files = if (it.kind == LinkKind.TORRENT) {
                     val bytes = it.torrentB64?.let { b -> Base64.getDecoder().decode(b) }
                         ?: if (it.source.startsWith("http", ignoreCase = true)) fetchBytes(it.source) else null
-                    provider.resolveTorrent(TorrentJob(magnet = it.source.takeIf { bytes == null }, torrent = bytes, remoteId = it.remoteId, wanted = wanted[it.id] ?: it.wantedFiles?.toSet()), onRemoteId, onProgress)
+                    provider.resolveTorrent(TorrentJob(magnet = it.source.takeIf { bytes == null }, torrent = bytes, remoteId = it.remoteId, wanted = wanted[it.id]), onRemoteId, onProgress)
                 } else {
                     provider.resolveLink(it.source, it.remoteId, onRemoteId, onProgress)
                 }

@@ -22,26 +22,6 @@ interface TorrentEngine {
 
     /** Throw away the partial data of an unfinished torrent. */
     fun discard(id: String)
-
-    /** The name and file list of a torrent, so the user can pick files before it starts. Magnets need their metadata first. */
-    suspend fun metadata(magnet: String?, torrent: ByteArray?): TorrentMeta =
-        throw UnsupportedOperationException("This torrent client can't list files")
-}
-
-/** One file inside a torrent: its index, path inside the torrent, and size. */
-data class TorrentFileEntry(val index: Int, val path: String, val size: Long) {
-    /** The same key debrid uses to match files ("name|size"). */
-    val key: String get() = app.hakobu.core.debrid.fileKey(path, size)
-    val name: String get() = path.split('/', '\\').last()
-}
-
-/** A torrent's file list, plus its .torrent bytes so the download can start without fetching the metadata again. */
-class TorrentMeta(val name: String, val files: List<TorrentFileEntry>, val torrent: ByteArray?)
-
-object TorrentPick {
-    /** Which files to download: everything when [wanted] is null, else the files whose key is in it. */
-    fun mask(paths: List<String>, sizes: List<Long>, wanted: Collection<String>?): List<Boolean> =
-        paths.indices.map { i -> wanted == null || app.hakobu.core.debrid.fileKey(paths[i], sizes.getOrNull(i)) in wanted }
 }
 
 /** One finished torrent file: its path inside the download dir, and where it goes in the store. */
