@@ -62,10 +62,26 @@ data class DownloadItem(
     val clipStart: Double? = null,
     val clipEnd: Double? = null,
     var fileCount: Int = 0,
+    /** Torrents: bytes on the device so far and in total across all files, and the combined speed. */
+    var deviceDownloaded: Long = 0,
+    var deviceSize: Long? = null,
+    var deviceSpeed: Long = 0,
 ) {
+    /** A torrent whose files are downloading (or done) on the device: one card, two bars. */
+    val isPackage: Boolean get() = childIds.isNotEmpty()
+
+    /** 0..1 progress of the device side of a torrent. */
+    val deviceProgress: Double
+        get() = when {
+            status == Status.COMPLETED -> 1.0
+            (deviceSize ?: 0) > 0 -> (deviceDownloaded.toDouble() / deviceSize!!).coerceIn(0.0, 1.0)
+            else -> 0.0
+        }
+
     val progress: Double
         get() = when {
             status == Status.COMPLETED || status == Status.HANDED_OFF -> 1.0
+            isPackage -> deviceProgress
             via.isDebrid || via == Route.YTDLP -> remoteProgress
             size != null && size!! > 0 -> (downloaded.toDouble() / size!!).coerceIn(0.0, 1.0)
             else -> 0.0

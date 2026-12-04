@@ -66,7 +66,15 @@ class RealDebrid(
                     }
                     req("POST", "/torrents/selectFiles/$id", form = mapOf("files" to files))
                 }
-                status == "downloaded" -> return (info["links"] as? JsonArray).orEmpty().mapNotNull { it.str }.map { unrestrict(it) }
+                status == "downloaded" -> {
+                    val name = info["filename"].str ?: info["original_filename"].str
+                    onProgress(RemoteProgress(1.0, status, 0, info["seeders"].long?.toInt(), name))
+                    val links = (info["links"] as? JsonArray).orEmpty().mapNotNull { it.str }
+                    // Links come in the order of the selected files; keep each file's place inside the torrent.
+                    val selected = (info["files"] as? JsonArray).orEmpty().filterIsInstance<JsonObject>().filter { it["selected"].long == 1L }
+                    val paths = if (selected.size == links.size) selected.map { insidePath(it["path"].str, name) } else List(links.size) { null }
+                    return links.mapIndexed { i, l -> unrestrict(l).let { f -> f.copy(path = paths[i] ?: f.filename) } }
+                }
                 status in failed -> throw DebridException("Real-Debrid: torrent $status")
             }
             onProgress(
@@ -80,6 +88,13 @@ class RealDebrid(
             )
             if (status != "waiting_files_selection") delay(pollMs)
         }
+    }
+
+    /** "/Show/Season 1/ep1.mkv" -> "Season 1/ep1.mkv" (RD paths are relative to the torrent's folder already). */
+    private fun insidePath(path: String?, torrentName: String?): String? {
+        val parts = path?.split('/')?.filter { it.isNotEmpty() } ?: return null
+        if (parts.isEmpty()) return null
+        return (if (parts.size > 1 && parts[0] == torrentName) parts.drop(1) else parts).joinToString("/")
     }
 
     /** Free (no account) existence check for a hoster link. */

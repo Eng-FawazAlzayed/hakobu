@@ -41,7 +41,14 @@ import coil3.compose.AsyncImage
 /** A download's details: where it came from, and what can be done with that link and the file. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun DownloadSheet(item: DownloadItem, onOpenFile: () -> Unit, onRemove: () -> Unit, onDismiss: () -> Unit) {
+fun DownloadSheet(
+    item: DownloadItem,
+    onOpenFile: () -> Unit,
+    onRemove: () -> Unit,
+    onDismiss: () -> Unit,
+    files: List<DownloadItem> = emptyList(),
+    onOpenChild: (DownloadItem) -> Unit = {},
+) {
     val context = LocalContext.current
     val link = item.source
     val isWebLink = link.startsWith("http://", ignoreCase = true) || link.startsWith("https://", ignoreCase = true)
@@ -56,6 +63,15 @@ fun DownloadSheet(item: DownloadItem, onOpenFile: () -> Unit, onRemove: () -> Un
                 }
             }
             Text(item.name, style = MaterialTheme.typography.titleMedium)
+            if (files.isNotEmpty()) {
+                val folder = files.first().folder.substringBefore('/').ifEmpty { item.name }
+                Column {
+                    Text("Folder", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Download/Hakobu/$folder", style = MaterialTheme.typography.bodyMedium)
+                }
+                Text("Files", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                files.forEach { f -> FileLine(f, onOpen = { onOpenChild(f) }) }
+            }
             Column {
                 Text("Original link", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 SelectionContainer { Text(link, style = MaterialTheme.typography.bodyMedium) }
@@ -68,7 +84,9 @@ fun DownloadSheet(item: DownloadItem, onOpenFile: () -> Unit, onRemove: () -> Un
             if (item.status == Status.COMPLETED && item.storeRef != null) {
                 Button(onClick = onOpenFile, Modifier.fillMaxWidth()) { Text("Open file") }
             }
-            FilledTonalButton(onClick = onRemove, Modifier.fillMaxWidth()) { Text(if (item.status == Status.COMPLETED) "Remove" else "Cancel download") }
+            FilledTonalButton(onClick = onRemove, Modifier.fillMaxWidth()) {
+                Text(if (item.status == Status.COMPLETED) "Remove" else if (item.isPackage) "Cancel torrent" else "Cancel download")
+            }
             TextButton(onClick = onDismiss, Modifier.fillMaxWidth()) { Text("Close") }
         }
     }
@@ -90,4 +108,45 @@ private fun copy(context: Context, link: String) {
 private fun share(context: Context, link: String) {
     val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, link)
     context.startActivity(Intent.createChooser(send, "Share link"))
+}
+
+@Composable
+private fun FileLine(f: DownloadItem, onOpen: () -> Unit) {
+    val done = f.status == Status.COMPLETED
+    androidx.compose.material3.Surface(
+        onClick = onOpen,
+        enabled = done,
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+            val sub = f.folder.substringAfter('/', "")
+            Text(
+                if (sub.isNotEmpty()) "$sub/${f.filename ?: f.name}" else f.filename ?: f.name,
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 2,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            )
+            val line = when (f.status) {
+                Status.COMPLETED -> "${formatBytes(f.size)} · tap to open"
+                Status.ACTIVE -> listOfNotNull(
+                    "${(f.progress * 100).toInt()}%",
+                    "${formatBytes(f.downloaded)} of ${formatBytes(f.size)}",
+                    f.speed.takeIf { it > 0 }?.let { formatSpeed(it) },
+                ).joinToString(" · ")
+                Status.QUEUED -> "Waiting · ${formatBytes(f.size)}"
+                Status.PAUSED -> "Paused · ${(f.progress * 100).toInt()}%"
+                Status.FAILED -> f.error ?: "Failed"
+                else -> ""
+            }
+            Text(line, style = MaterialTheme.typography.bodySmall, color = if (f.status == Status.FAILED) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+            if (f.status == Status.ACTIVE || f.status == Status.PAUSED) {
+                androidx.compose.material3.LinearProgressIndicator(
+                    progress = { f.progress.toFloat() },
+                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                )
+            }
+        }
+    }
 }

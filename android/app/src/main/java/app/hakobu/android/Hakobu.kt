@@ -15,6 +15,11 @@ import app.hakobu.core.Status
 import app.hakobu.core.debrid.DebridProvider
 import app.hakobu.core.debrid.RealDebrid
 import app.hakobu.core.debrid.TorBox
+import app.hakobu.core.AddRequest
+import app.hakobu.core.LinkKind
+import app.hakobu.core.ParsedLink
+import app.hakobu.core.search.PluginSearchEngine
+import app.hakobu.core.search.PluginStore
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -58,6 +63,22 @@ class Hakobu(private val context: Context) {
         onFinished = { item -> Notifications.finished(context, item) },
         mediaEngine = media,
     )
+
+    /** Search plugins (Unchained format). None are bundled; the user adds a repository or a plugin file. */
+    val plugins = PluginStore(File(context.filesDir, "plugins"), client)
+    val search = PluginSearchEngine(client)
+
+    /**
+     * A magnet, a .torrent file or a link to one: start it right away when a debrid service is set up.
+     * Returns why it can't start, or null when it was added.
+     */
+    suspend fun startTorrent(source: String, name: String, torrentBytes: ByteArray? = null): String? {
+        val link = ParsedLink(LinkKind.TORRENT, source, name, infoHash = app.hakobu.core.LinkParser.infoHashFromMagnet(source))
+        val route = manager.defaultRoute(link) ?: return "Add your Real-Debrid token or TorBox key in Settings first."
+        manager.blocker(link, route)?.let { return it }
+        manager.add(listOf(AddRequest(link = link, via = route, torrentBytes = torrentBytes)))
+        return null
+    }
 
     init {
         // Unpack yt-dlp and keep it current in the background.

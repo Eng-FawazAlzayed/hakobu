@@ -17,8 +17,11 @@ import java.io.IOException
 
 data class DebridUser(val username: String?, val premium: Boolean, val expires: String?)
 
-/** A direct link the service produced. */
-data class RemoteFile(val url: String, val filename: String?, val size: Long?)
+/**
+ * A direct link the service produced. [path] is the file's place inside the torrent ("Season 1/ep1.mkv"),
+ * without the torrent's own top folder, when the service says it.
+ */
+data class RemoteFile(val url: String, val filename: String?, val size: Long?, val path: String? = null)
 
 data class RemoteProgress(val progress: Double, val state: String, val speed: Long, val seeders: Int?, val name: String?)
 

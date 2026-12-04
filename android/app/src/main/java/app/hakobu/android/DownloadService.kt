@@ -59,19 +59,22 @@ class DownloadService : Service() {
     }
 
     private fun buildNotification(busy: List<DownloadItem>): android.app.Notification {
-        val speed = busy.sumOf { if (it.via.isDebrid) 0L else it.speed }
-        val active = busy.filter { it.status == Status.ACTIVE }
-        val sized = active.filter { (it.size ?: 0) > 0 }
+        val speed = busy.sumOf { if (it.via.isDebrid || it.isPackage) 0L else it.speed }
+        val transfers = busy.filter { it.status == Status.ACTIVE && !it.isPackage }
+        val sized = transfers.filter { (it.size ?: 0) > 0 }
         val total = sized.sumOf { it.size ?: 0 }
         val done = sized.sumOf { it.downloaded }
+        // A torrent's files are counted as the torrent.
+        val top = busy.filter { it.parentId == null }
+        val active = top.filter { it.status == Status.ACTIVE }
         val title = when {
-            busy.isEmpty() -> "Starting downloads"
-            busy.size == 1 -> busy[0].name
-            else -> "${busy.size} downloads"
+            top.isEmpty() -> "Starting downloads"
+            top.size == 1 -> top[0].name
+            else -> "${top.size} downloads"
         }
         val text = buildString {
             if (active.isNotEmpty()) append(formatSpeed(speed))
-            val waiting = busy.size - active.size
+            val waiting = top.size - active.size
             if (waiting > 0) {
                 if (isNotEmpty()) append(" · ")
                 append("$waiting waiting")
@@ -85,7 +88,7 @@ class DownloadService : Service() {
             .setOnlyAlertOnce(true)
             .setSilent(true)
             .setContentIntent(Notifications.openAppIntent(this))
-            .setProgress(100, if (total > 0) (done * 100 / total).toInt() else 0, total <= 0 && active.isNotEmpty())
+            .setProgress(100, if (total > 0) (done * 100 / total).toInt() else 0, total <= 0 && transfers.isNotEmpty())
             .build()
     }
 

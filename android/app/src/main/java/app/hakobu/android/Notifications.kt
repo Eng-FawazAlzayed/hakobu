@@ -33,15 +33,24 @@ object Notifications {
     fun finished(context: Context, item: DownloadItem) {
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
         createChannels(context)
-        val ref = item.storeRef ?: return
-        val open = Intent(Intent.ACTION_VIEW)
-            .setDataAndType(Uri.parse(ref), context.hakobu.store.mimeType(item.name))
-            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-        val pi = PendingIntent.getActivity(context, item.id.hashCode(), open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val pi: PendingIntent
+        val text: String
+        if (item.isPackage) {
+            // A torrent: its files sit together in their own folder.
+            pi = openAppIntent(context)
+            text = "${item.fileCount} file${if (item.fileCount == 1) "" else "s"} saved to Download/Hakobu"
+        } else {
+            val ref = item.storeRef ?: return
+            val open = Intent(Intent.ACTION_VIEW)
+                .setDataAndType(Uri.parse(ref), context.hakobu.store.mimeType(item.name))
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            pi = PendingIntent.getActivity(context, item.id.hashCode(), open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            text = "Download finished"
+        }
         val n = NotificationCompat.Builder(context, DONE_CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_download)
             .setContentTitle(item.name)
-            .setContentText("Download finished")
+            .setContentText(text)
             .setContentIntent(pi)
             .setAutoCancel(true)
             .build()

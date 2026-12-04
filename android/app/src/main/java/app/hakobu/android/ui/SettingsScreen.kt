@@ -95,6 +95,15 @@ fun SettingsScreen(hakobu: Hakobu, modifier: Modifier, onSignInToX: () -> Unit) 
             )
             KeyField("TorBox API key", s.torboxKey, Route.TORBOX, hakobu) { v -> hakobu.updateSettings { it.copy(torboxKey = v) } }
             KeyField("Real-Debrid API token", s.realdebridToken, Route.REALDEBRID, hakobu) { v -> hakobu.updateSettings { it.copy(realdebridToken = v) } }
+            val ctx = androidx.compose.ui.platform.LocalContext.current
+            Row(horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
+                androidx.compose.material3.OutlinedButton(onClick = {
+                    runCatching { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://real-debrid.com/apitoken"))) }
+                }) { Text("Get Real-Debrid token") }
+                androidx.compose.material3.OutlinedButton(onClick = {
+                    runCatching { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://torbox.app/settings"))) }
+                }) { Text("Get TorBox key") }
+            }
             Text("Preferred service", style = MaterialTheme.typography.labelLarge)
             val choices = listOf(Route.TORBOX, Route.REALDEBRID)
             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
@@ -133,7 +142,7 @@ fun SettingsScreen(hakobu: Hakobu, modifier: Modifier, onSignInToX: () -> Unit) 
         Section("About") {
             Text("Hakobu ${BuildConfig.VERSION_NAME} for Android", style = MaterialTheme.typography.bodyMedium)
             Text(
-                "Videos and music via yt-dlp, plus direct links, hoster links and torrents through TorBox or Real-Debrid. P2P torrents are coming.",
+                "Videos and music via yt-dlp, plus direct links, hoster links and torrents through TorBox or Real-Debrid. Torrent search uses Unchained-format plugins; the search engine and Real-Debrid flow are ported from Unchained by LivingWithHippos (GPL-3.0).",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

@@ -135,42 +135,95 @@ class DownloadManagerTest {
         m.close()
     }
 
-    @Test
-    fun debridHandsOffDirectLinks() = runBlocking {
-        val fake = object : DebridProvider {
-            override val name = "Fake"
-            var gotWanted: Set<String>? = null
-            override suspend fun user() = DebridUser("me", true, null)
-            override suspend fun resolveLink(link: String, remoteId: String?, onRemoteId: (String) -> Unit, onProgress: (RemoteProgress) -> Unit) =
-                listOf(RemoteFile(server.url("/a.bin").toString(), "a.bin", payload.size.toLong()))
-            override suspend fun resolveTorrent(job: TorrentJob, onRemoteId: (String) -> Unit, onProgress: (RemoteProgress) -> Unit): List<RemoteFile> {
-                gotWanted = job.wanted
-                onRemoteId("42")
-                onProgress(RemoteProgress(0.5, "downloading", 1000, 3, "Linux ISO"))
-                delay(100)
-                return listOf(
-                    RemoteFile(server.url("/one.bin").toString(), "one.bin", payload.size.toLong()),
-                    RemoteFile(server.url("/two.bin").toString(), "two.bin", payload.size.toLong()),
-                )
-            }
+    private fun fakeTorrent(name: String, files: List<RemoteFile>, onResolve: () -> Unit = {}) = object : DebridProvider {
+        override val name = "Fake"
+        var gotWanted: Set<String>? = null
+        var resolves = 0
+        override suspend fun user() = DebridUser("me", true, null)
+        override suspend fun resolveLink(link: String, remoteId: String?, onRemoteId: (String) -> Unit, onProgress: (RemoteProgress) -> Unit) =
+            listOf(RemoteFile(server.url("/a.bin").toString(), "a.bin", payload.size.toLong()))
+        override suspend fun resolveTorrent(job: TorrentJob, onRemoteId: (String) -> Unit, onProgress: (RemoteProgress) -> Unit): List<RemoteFile> {
+            resolves++
+            onResolve()
+            gotWanted = job.wanted
+            onRemoteId("42")
+            onProgress(RemoteProgress(0.5, "downloading", 1000, 3, name))
+            delay(100)
+            return files
         }
-        val m = manager(fake, Settings(torboxKey = "k", connectionsPerDownload = 2))
+    }
+
+    private val magnet get() = LinkParser.parse("magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567")[0]
+
+    @Test
+    fun torrentFilesLandInAFolderNamedAfterTheTorrent() = runBlocking {
+        val fake = fakeTorrent(
+            "Linux ISO",
+            listOf(
+                RemoteFile(server.url("/one.bin").toString(), "one.bin", payload.size.toLong(), "Disc 1/one.bin"),
+                RemoteFile(server.url("/two.bin").toString(), "two.bin", payload.size.toLong(), "two.bin"),
+            ),
+        )
+        val finished = mutableListOf<DownloadItem>()
+        val m = DownloadManager(
+            client = client, store = LocalFileStore(File(tmp, "dl")), stateFile = File(tmp, "state.json"),
+            hosters = HosterRegistry(client, null, tbUrl = server.url("/x").toString(), rdUrl = server.url("/x").toString(), rdDomainsUrl = server.url("/x").toString()),
+            initialSettings = Settings(torboxKey = "k", connectionsPerDownload = 2),
+            providerFactory = { _, _ -> fake }, tickMs = 50, onFinished = { synchronized(finished) { finished.add(it) } },
+        )
         m.start()
-        val magnet = LinkParser.parse("magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567")[0]
         val parent = m.add(listOf(AddRequest(magnet, wantedFiles = setOf("one.bin|1"))))[0]
         assertEquals(Route.TORBOX, parent.via)
-        m.waitFor("hand-off and children") { list ->
-            list.find { it.id == parent.id }?.status == Status.HANDED_OFF &&
-                list.count { it.parentId == parent.id && it.status == Status.COMPLETED } == 2
-        }
+        m.waitFor("the torrent to finish on the device") { list -> list.find { it.id == parent.id }?.status == Status.COMPLETED }
         val p = m.itemsFlow.value.first { it.id == parent.id }
         assertEquals("Linux ISO", p.name)
         assertEquals("42", p.remoteId)
+        assertEquals(1.0, p.remoteProgress)
+        assertEquals(2L * payload.size, p.deviceSize)
+        assertEquals(2L * payload.size, p.deviceDownloaded)
         assertEquals(setOf("one.bin|1"), fake.gotWanted)
-        // Several files go into a package folder named after the torrent.
-        assertEquals(sha(payload), sha(File(tmp, "dl/Linux ISO/one.bin").readBytes()))
+        // Every file goes into a folder named exactly after the torrent, keeping the torrent's own sub folders.
+        assertEquals(sha(payload), sha(File(tmp, "dl/Linux ISO/Disc 1/one.bin").readBytes()))
         assertTrue(File(tmp, "dl/Linux ISO/two.bin").exists())
+        // One "finished" notice for the torrent, not one per file.
+        assertEquals(listOf(parent.id), finished.map { it.id })
         m.close()
+    }
+
+    @Test
+    fun singleFileTorrentStillGetsItsOwnFolder() = runBlocking {
+        val fake = fakeTorrent("Movie (2024) 1080p.mkv", listOf(RemoteFile(server.url("/m.bin").toString(), "Movie (2024) 1080p.mkv", payload.size.toLong(), "Movie (2024) 1080p.mkv")))
+        val m = manager(fake, Settings(realdebridToken = "t", connectionsPerDownload = 2))
+        m.start()
+        val parent = m.add(listOf(AddRequest(magnet)))[0]
+        m.waitFor("done") { list -> list.find { it.id == parent.id }?.status == Status.COMPLETED }
+        assertTrue(File(tmp, "dl/Movie (2024) 1080p/Movie (2024) 1080p.mkv").exists())
+        m.close()
+    }
+
+    @Test
+    fun torrentControlsActOnItsFilesAndSurviveARestart() = runBlocking {
+        val fake = fakeTorrent("Pack", listOf(RemoteFile(server.url("/big.bin").toString(), "big.bin", payload.size.toLong(), "big.bin")))
+        val m = manager(fake, Settings(torboxKey = "k", connectionsPerDownload = 2))
+        m.start()
+        val parent = m.add(listOf(AddRequest(magnet)))[0]
+        m.waitFor("device download to start") { list -> list.find { it.id == parent.id }?.let { it.isPackage && it.status == Status.ACTIVE && it.deviceDownloaded > 0 } == true }
+        m.pause(parent.id)
+        m.waitFor("paused") { list -> list.find { it.id == parent.id }?.status == Status.PAUSED && list.filter { it.parentId == parent.id }.all { it.status == Status.PAUSED } }
+        m.close()
+
+        val m2 = manager(fake, Settings(torboxKey = "k", connectionsPerDownload = 2))
+        m2.start()
+        m2.resume(parent.id)
+        m2.waitFor("done after restart") { list -> list.find { it.id == parent.id }?.status == Status.COMPLETED }
+        assertEquals(1, fake.resolves, "the cloud side is not asked again once the files are known")
+        assertEquals(1, m2.itemsFlow.value.count { it.parentId == parent.id })
+        assertEquals(sha(payload), sha(File(tmp, "dl/Pack/big.bin").readBytes()))
+
+        m2.remove(parent.id, deleteFile = true)
+        assertTrue(m2.itemsFlow.value.isEmpty(), "removing the torrent removes its files from the list")
+        assertTrue(!File(tmp, "dl/Pack/big.bin").exists())
+        m2.close()
     }
 
     @Test

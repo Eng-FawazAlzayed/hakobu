@@ -65,15 +65,23 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.hakobu.android.Hakobu
+import androidx.compose.material.icons.filled.ContentPaste
+import androidx.compose.material.icons.filled.FileOpen
 import app.hakobu.core.DownloadItem
+import app.hakobu.core.LinkKind
 import app.hakobu.core.Route
 import app.hakobu.core.Status
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.launch
 
 @Composable
-fun DownloadsScreen(hakobu: Hakobu, modifier: Modifier, onAddLinks: () -> Unit) {
-    val items by hakobu.manager.itemsFlow.collectAsState()
+fun DownloadsScreen(hakobu: Hakobu, modifier: Modifier, onAddLinks: () -> Unit, onPaste: () -> Unit = {}, onOpenTorrent: () -> Unit = {}) {
+    val all by hakobu.manager.itemsFlow.collectAsState()
+    // A torrent's files show inside its card, not as rows of their own.
+    val items = remember(all) {
+        val ids = all.mapTo(HashSet()) { it.id }
+        all.filter { it.parentId == null || it.parentId !in ids }
+    }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     var confirmRemove by remember { mutableStateOf<DownloadItem?>(null) }
@@ -94,13 +102,15 @@ fun DownloadsScreen(hakobu: Hakobu, modifier: Modifier, onAddLinks: () -> Unit) 
 
     // Finished items ask what to do with the file; anything still going is simply cancelled.
     fun trash(item: DownloadItem) {
-        if (item.status == Status.COMPLETED || item.status == Status.HANDED_OFF) confirmRemove = item
+        if (item.status == Status.COMPLETED || item.status == Status.HANDED_OFF || item.isPackage) confirmRemove = item
         else scope.launch { hakobu.manager.remove(item.id, false) }
     }
 
     Box(modifier.fillMaxSize()) { Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("Downloads", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.weight(1f))
+            IconButton(onClick = onPaste) { Icon(Icons.Filled.ContentPaste, "Paste a magnet or link") }
+            IconButton(onClick = onOpenTorrent) { Icon(Icons.Filled.FileOpen, "Open a .torrent file") }
             val anyRunning = items.any { it.status == Status.ACTIVE || it.status == Status.QUEUED || it.status == Status.RESOLVING }
             val anyPaused = items.any { it.status == Status.PAUSED }
             if (anyRunning) IconButton(onClick = { scope.launch { hakobu.manager.pauseAll() } }) { Icon(Icons.Filled.Pause, "Pause all") }
@@ -116,7 +126,7 @@ fun DownloadsScreen(hakobu: Hakobu, modifier: Modifier, onAddLinks: () -> Unit) 
                     Text("Nothing here yet", style = MaterialTheme.typography.titleMedium)
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        "Files are saved to Download/Hakobu.",
+                        "Paste a magnet or open a .torrent and it downloads straight to this device, in a folder named after the torrent. Files are saved to Download/Hakobu.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -132,7 +142,12 @@ fun DownloadsScreen(hakobu: Hakobu, modifier: Modifier, onAddLinks: () -> Unit) 
             ) {
                 items(items, key = { it.id }) { item ->
                     SwipeToReveal(onTrash = { trash(item) }) {
-                        DownloadRow(
+                        if (item.kind == LinkKind.TORRENT && item.via.isDebrid) TorrentCard(
+                            item = item,
+                            onPause = { scope.launch { hakobu.manager.pause(item.id) } },
+                            onResume = { scope.launch { hakobu.manager.resume(item.id) } },
+                            onDetails = { detailsId = item.id },
+                        ) else DownloadRow(
                             item = item,
                             onPause = { scope.launch { hakobu.manager.pause(item.id) } },
                             onResume = { scope.launch { hakobu.manager.resume(item.id) } },
@@ -150,6 +165,8 @@ fun DownloadsScreen(hakobu: Hakobu, modifier: Modifier, onAddLinks: () -> Unit) 
     items.firstOrNull { it.id == detailsId }?.let { item ->
         DownloadSheet(
             item = item,
+            files = item.childIds.mapNotNull { id -> all.find { it.id == id } },
+            onOpenChild = { open(it) },
             onOpenFile = { open(item) },
             onRemove = {
                 detailsId = null
@@ -162,7 +179,7 @@ fun DownloadsScreen(hakobu: Hakobu, modifier: Modifier, onAddLinks: () -> Unit) 
     confirmRemove?.let { item ->
         AlertDialog(
             onDismissRequest = { confirmRemove = null },
-            title = { Text("Remove download?") },
+            title = { Text(if (item.isPackage && item.status != Status.COMPLETED) "Cancel this torrent?" else "Remove download?") },
             text = { Text(item.name, maxLines = 2, overflow = TextOverflow.Ellipsis) },
             confirmButton = {
                 Column(horizontalAlignment = Alignment.End) {
@@ -175,11 +192,11 @@ fun DownloadsScreen(hakobu: Hakobu, modifier: Modifier, onAddLinks: () -> Unit) 
                             }
                         }
                     }) { Text("Remove from list") }
-                    if (item.storeRef != null) {
+                    if (item.storeRef != null || item.isPackage) {
                         TextButton(onClick = {
                             confirmRemove = null
                             scope.launch { hakobu.manager.remove(item.id, true) }
-                        }) { Text("Also delete the file", color = MaterialTheme.colorScheme.error) }
+                        }) { Text(if (item.isPackage) "Also delete its files" else "Also delete the file", color = MaterialTheme.colorScheme.error) }
                     }
                     TextButton(onClick = { confirmRemove = null }) { Text("Cancel") }
                 }
@@ -284,6 +301,6 @@ private fun statusLine(item: DownloadItem): String {
         Status.PAUSED -> "Paused" + (if ((item.size ?: 0) > 0) " · $pct of ${formatBytes(item.size)}" else "")
         Status.COMPLETED -> formatBytes(item.size) + " · Saved to Download/Hakobu"
         Status.FAILED -> item.error ?: "Failed"
-        Status.HANDED_OFF -> "${item.via.label} finished · ${item.childIds.size} file${if (item.childIds.size == 1) "" else "s"} sent to downloads"
+        Status.HANDED_OFF -> "${item.via.label} finished · ${item.childIds.size} file${if (item.childIds.size == 1) "" else "s"}"
     }
 }

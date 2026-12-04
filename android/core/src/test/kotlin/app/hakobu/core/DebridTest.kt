@@ -48,7 +48,7 @@ class DebridTest {
                 p.startsWith("/torrents/mylist") -> if (++polls < 2)
                     """{"success":true,"data":{"download_state":"downloading","progress":0.4,"download_speed":100,"name":"Pack"}}"""
                 else """{"success":true,"data":{"download_finished":true,"files":[
-                        {"id":1,"short_name":"a.mkv","size":10},{"id":2,"short_name":"b.nfo","size":2}]}}"""
+                        {"id":1,"short_name":"a.mkv","name":"Pack/Sub/a.mkv","size":10},{"id":2,"short_name":"b.nfo","size":2}]}}"""
                 p.startsWith("/torrents/requestdl") -> {
                     assertTrue("file_id=1" in p && "torrent_id=7" in p)
                     """{"success":true,"data":"https://cdn.example/a.mkv"}"""
@@ -61,10 +61,11 @@ class DebridTest {
         val progress = mutableListOf<Double>()
         val files = tb.resolveTorrent(TorrentJob(magnet = "magnet:?xt=urn:btih:abc", wanted = setOf(fileKey("x/a.mkv", 10))), { ids.add(it) }, { progress.add(it.progress) })
         assertEquals(listOf("7"), ids)
-        assertEquals(listOf(0.4), progress)
+        assertEquals(listOf(0.4, 1.0), progress)
         assertEquals(1, files.size)
         assertEquals("https://cdn.example/a.mkv", files[0].url)
         assertEquals("a.mkv", files[0].filename)
+        assertEquals("Sub/a.mkv", files[0].path)
     }
 
     @Test
@@ -85,7 +86,7 @@ class DebridTest {
                 p == "/torrents/info/RD1" -> when (++info) {
                     1 -> """{"status":"waiting_files_selection","files":[{"id":1,"path":"/d/a.mkv","bytes":10},{"id":2,"path":"/d/b.nfo","bytes":2}]}"""
                     2 -> """{"status":"downloading","progress":50,"speed":5}"""
-                    else -> """{"status":"downloaded","links":["https://rd/l1"]}"""
+                    else -> """{"status":"downloaded","filename":"d","links":["https://rd/l1"],"files":[{"id":1,"path":"/d/a.mkv","bytes":10,"selected":1},{"id":2,"path":"/d/b.nfo","bytes":2,"selected":0}]}"""
                 }
                 p == "/torrents/selectFiles/RD1" -> {
                     assertEquals("files=1", r.body.readUtf8())
@@ -96,8 +97,11 @@ class DebridTest {
             }
         }
         val rd = RealDebrid("tok", client, server.url("").toString().trimEnd('/'), pollMs = 10)
-        val files = rd.resolveTorrent(TorrentJob(magnet = "magnet:?xt=urn:btih:abc", wanted = setOf("a.mkv|10")), {}, {})
+        val names = mutableListOf<String?>()
+        val files = rd.resolveTorrent(TorrentJob(magnet = "magnet:?xt=urn:btih:abc", wanted = setOf("a.mkv|10")), {}, { names.add(it.name) })
         assertEquals(listOf("https://cdn.rd/a.mkv"), files.map { it.url })
+        assertEquals("a.mkv", files[0].path)
+        assertEquals("d", names.last())
         assertTrue(log.contains("POST /torrents/selectFiles/RD1"))
     }
 }

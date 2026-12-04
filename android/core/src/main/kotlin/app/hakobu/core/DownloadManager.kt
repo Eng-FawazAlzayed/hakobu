@@ -104,6 +104,7 @@ class DownloadManager(
             if (it.status == Status.ACTIVE || it.status == Status.RESOLVING) it.status = Status.QUEUED
             it.speed = 0
         }
+        items.values.filter { it.isPackage }.forEach { rollUp(it, notify = false) }
         publish()
         schedule()
         scope.launch { ticker() }
@@ -197,18 +198,41 @@ class DownloadManager(
 
     suspend fun pause(id: String) = withContext(state) {
         val it = items[id] ?: return@withContext
+        if (it.isPackage) {
+            children(it).filter { c -> c.status == Status.QUEUED || c.status == Status.ACTIVE }.forEach { c -> pauseOne(c) }
+            rollUp(it)
+            dirty = true
+            schedule()
+            publish()
+            return@withContext
+        }
         if (it.status in setOf(Status.COMPLETED, Status.HANDED_OFF, Status.FAILED)) return@withContext
-        it.status = Status.PAUSED // set first so the cancelled job knows it was a pause
-        jobs.remove(id)?.cancelAndJoin()
-        it.speed = 0
-        if (it.via == Route.DIRECT) it.downloaded = it.segments.sumOf { s -> s.done }
+        pauseOne(it)
         dirty = true
         schedule()
         publish()
     }
 
+    private suspend fun pauseOne(it: DownloadItem) {
+        it.status = Status.PAUSED // set first so the cancelled job knows it was a pause
+        jobs.remove(it.id)?.cancelAndJoin()
+        it.speed = 0
+        if (it.via == Route.DIRECT) it.downloaded = it.segments.sumOf { s -> s.done }
+    }
+
     suspend fun resume(id: String) = withContext(state) {
         val it = items[id] ?: return@withContext
+        if (it.isPackage) {
+            children(it).filter { c -> c.status == Status.PAUSED || c.status == Status.FAILED }.forEach { c ->
+                c.status = Status.QUEUED
+                c.error = null
+            }
+            rollUp(it)
+            dirty = true
+            schedule()
+            publish()
+            return@withContext
+        }
         if (it.status != Status.PAUSED && it.status != Status.FAILED) return@withContext
         it.status = Status.QUEUED
         it.error = null
@@ -218,13 +242,23 @@ class DownloadManager(
     }
 
     suspend fun pauseAll() = withContext(state) {
-        items.values.filter { it.status == Status.QUEUED || it.status == Status.ACTIVE || it.status == Status.RESOLVING }.map { it.id }
+        items.values.filter { it.parentId == null && (it.status == Status.QUEUED || it.status == Status.ACTIVE || it.status == Status.RESOLVING) }.map { it.id }
     }.forEach { pause(it) }
 
-    suspend fun resumeAll() = withContext(state) { items.values.filter { it.status == Status.PAUSED }.map { it.id } }.forEach { resume(it) }
+    suspend fun resumeAll() = withContext(state) { items.values.filter { it.parentId == null && it.status == Status.PAUSED }.map { it.id } }.forEach { resume(it) }
 
     suspend fun remove(id: String, deleteFile: Boolean) = withContext(state) {
         val it = items[id] ?: return@withContext
+        children(it).forEach { c -> removeOne(c, deleteFile) }
+        removeOne(it, deleteFile)
+        it.parentId?.let { p -> items[p]?.let { parent -> parent.childIds = parent.childIds - id } }
+        dirty = true
+        schedule()
+        publish()
+    }
+
+    private suspend fun removeOne(it: DownloadItem, deleteFile: Boolean) {
+        val id = it.id
         val finished = it.status == Status.COMPLETED
         it.status = Status.PAUSED
         jobs.remove(id)?.cancelAndJoin()
@@ -236,9 +270,6 @@ class DownloadManager(
         if (it.via == Route.YTDLP && !finished) withContext(Dispatchers.IO) { runCatching { mediaEngine?.discard(id) } }
         items.remove(id)
         wanted.remove(id)
-        dirty = true
-        schedule()
-        publish()
     }
 
     /** Undo [remove] for an item that was only taken off the list. */
@@ -250,7 +281,8 @@ class DownloadManager(
     }
 
     suspend fun clearFinished() = withContext(state) {
-        items.values.removeAll { it.status == Status.COMPLETED || it.status == Status.HANDED_OFF }
+        val done = items.values.filter { it.parentId == null && (it.status == Status.COMPLETED || it.status == Status.HANDED_OFF) }
+        done.forEach { d -> d.childIds.forEach { c -> items.remove(c) }; items.remove(d.id) }
         dirty = true
         publish()
     }
@@ -262,6 +294,7 @@ class DownloadManager(
         var active = all.count { it.status == Status.ACTIVE && !it.via.isDebrid }
         for (it in all) {
             if (it.status != Status.QUEUED) continue
+            if (it.isPackage) continue // its files do the work
             if (it.via.isDebrid) startDebrid(it)
             else if (active < settings.maxActive) {
                 active++
@@ -279,7 +312,7 @@ class DownloadManager(
                 it.status = Status.COMPLETED
                 it.finishedAt = System.currentTimeMillis()
                 it.speed = 0
-                runCatching { onFinished(it.copy()) }
+                if (it.parentId == null) runCatching { onFinished(it.copy()) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -370,16 +403,24 @@ class DownloadManager(
                 } else {
                     provider.resolveLink(it.source, it.remoteId, onRemoteId, onProgress)
                 }
+                val torrent = it.kind == LinkKind.TORRENT
                 val pkg = Names.sanitize(it.packageName ?: it.name)
-                val folder = if (files.size > 1) listOf(it.folder, pkg).filter { f -> f.isNotEmpty() }.joinToString("/") else it.folder
+                // Torrents always get a folder named after the torrent (a single-file torrent's name is the file's,
+                // so its extension is dropped); hoster packages only when there are several files.
+                val top = when {
+                    torrent -> packageFolder(it.packageName ?: it.name, files)
+                    files.size > 1 -> pkg
+                    else -> ""
+                }
                 val children = files.map { f ->
+                    val sub = if (torrent) f.path?.split('/')?.filter { p -> p.isNotEmpty() }?.dropLast(1).orEmpty().map { p -> Names.sanitize(p) } else emptyList()
                     DownloadItem(
                         id = UUID.randomUUID().toString(),
                         kind = LinkKind.HTTP,
                         via = Route.DIRECT,
                         source = f.url,
                         name = f.filename ?: LinkParser.nameFromUrl(f.url),
-                        folder = folder,
+                        folder = (listOf(it.folder, top) + sub).filter { p -> p.isNotEmpty() }.joinToString("/"),
                         packageName = pkg,
                         suggestedName = f.filename,
                         size = f.size,
@@ -388,10 +429,10 @@ class DownloadManager(
                 }
                 children.forEach { c -> items[c.id] = c }
                 it.childIds = children.map { c -> c.id }
-                it.status = Status.HANDED_OFF
                 it.remoteProgress = 1.0
+                it.remoteState = "ready"
                 it.speed = 0
-                it.finishedAt = System.currentTimeMillis()
+                rollUp(it)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -402,6 +443,46 @@ class DownloadManager(
                 schedule()
                 publish()
             }
+        }
+    }
+
+    private fun children(it: DownloadItem): List<DownloadItem> = it.childIds.mapNotNull { c -> items[c] }
+
+    private fun packageFolder(name: String, files: List<app.hakobu.core.debrid.RemoteFile>): String {
+        val single = files.singleOrNull()
+        val n = if (single != null && (single.filename == name || single.path == name)) {
+            val dot = name.lastIndexOf('.')
+            if (dot > 0 && name.length - dot <= 6) name.substring(0, dot) else name
+        } else name
+        return Names.sanitize(n)
+    }
+
+    /**
+     * A torrent's card follows its files: busy while any file moves, done when all are, failed when one failed
+     * and nothing else is moving, paused otherwise. Also sums up the bytes for the device bar.
+     */
+    private fun rollUp(p: DownloadItem, notify: Boolean = true) {
+        val kids = children(p)
+        if (kids.isEmpty()) return
+        p.deviceDownloaded = kids.sumOf { c -> if (c.status == Status.COMPLETED) (c.size ?: c.downloaded) else c.downloaded }
+        p.deviceSize = if (kids.all { c -> (c.size ?: 0) > 0 }) kids.sumOf { c -> c.size!! } else null
+        p.deviceSpeed = kids.filter { c -> c.status == Status.ACTIVE }.sumOf { c -> c.speed }
+        p.fileCount = kids.size
+        val before = p.status
+        p.status = when {
+            kids.any { c -> c.status == Status.ACTIVE || c.status == Status.QUEUED } -> Status.ACTIVE
+            kids.all { c -> c.status == Status.COMPLETED } -> Status.COMPLETED
+            kids.any { c -> c.status == Status.FAILED } -> Status.FAILED
+            else -> Status.PAUSED
+        }
+        p.error = if (p.status == Status.FAILED) {
+            val bad = kids.filter { c -> c.status == Status.FAILED }
+            if (kids.size == 1) bad[0].error else "${bad.size} of ${kids.size} files failed: ${bad[0].error}"
+        } else null
+        if (p.status == Status.COMPLETED && before != Status.COMPLETED) {
+            p.finishedAt = System.currentTimeMillis()
+            p.deviceDownloaded = p.deviceSize ?: p.deviceDownloaded
+            if (notify) runCatching { onFinished(p.copy()) }
         }
     }
 
@@ -447,6 +528,7 @@ class DownloadManager(
     }
 
     private fun publish() {
+        items.values.filter { it.isPackage }.forEach { rollUp(it) }
         _items.value = items.values.map { it.copy() }.sortedByDescending { it.createdAt }
     }
 

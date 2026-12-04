@@ -77,6 +77,7 @@ class TorBox(
             if (item is JsonArray) item = item.firstOrNull()
             val state = item["download_state"].str.orEmpty()
             if (item["download_finished"].bool == true || item["download_present"].bool == true) {
+                onProgress(RemoteProgress(1.0, "cached", 0, item["seeds"].long?.toInt(), item["name"].str))
                 var files = (item["files"] as? JsonArray)?.filterIsInstance<JsonObject>().orEmpty()
                 fun fname(f: JsonObject) = f["short_name"].str ?: f["name"].str?.split('/')?.last()
                 if (wanted != null) {
@@ -86,7 +87,9 @@ class TorBox(
                 val out = files.map { f ->
                     val url = req("GET", "/$kind/requestdl", mapOf("token" to key, idParam to id, "file_id" to (f["id"].str ?: ""), "zip_link" to "false")).str
                         ?: throw DebridException("TorBox: no download link for ${fname(f)}")
-                    RemoteFile(url, fname(f), f["size"].long)
+                    // TorBox names are "<torrent name>/<sub folders>/<file>".
+                    val inside = f["name"].str?.split('/')?.filter { it.isNotEmpty() }?.let { if (it.size > 1) it.drop(1) else it }?.joinToString("/")
+                    RemoteFile(url, fname(f), f["size"].long, inside ?: fname(f))
                 }
                 if (out.isEmpty()) throw DebridException("TorBox: finished but returned no files")
                 return out
