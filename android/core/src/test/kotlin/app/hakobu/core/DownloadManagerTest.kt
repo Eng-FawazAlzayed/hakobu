@@ -294,8 +294,10 @@ class DownloadManagerTest {
         val calls = mutableListOf<String>()
         val discarded = mutableListOf<String>()
         @Volatile var hold = true
+        @Volatile var gotWanted: List<String>? = null
         override suspend fun download(item: DownloadItem, torrent: ByteArray?, onProgress: (TorrentProgress) -> Unit): List<MediaFile> {
             synchronized(calls) { calls.add(item.source) }
+            gotWanted = item.wantedFiles
             onProgress(TorrentProgress("Big Buck Bunny", 50, 100, 10, 7, 3, "downloading"))
             while (hold) delay(20)
             onProgress(TorrentProgress("Big Buck Bunny", 100, 100, 0, 0, 0, "saving"))
@@ -323,6 +325,17 @@ class DownloadManagerTest {
         m.waitFor("done") { it[0].status == Status.COMPLETED }
         assertEquals(2, m.itemsFlow.value[0].fileCount)
         assertEquals(100L, m.itemsFlow.value[0].size)
+        m.close()
+    }
+
+    @Test
+    fun p2pTorrentsGetOnlyThePickedFiles() = runBlocking {
+        val p2p = FakeP2p().apply { hold = false }
+        val m = manager(settings = Settings(torrentRoute = Route.P2P), torrents = p2p)
+        m.start()
+        m.add(listOf(AddRequest(magnet, via = Route.P2P, wantedFiles = setOf("a.mkv|60"))))
+        m.waitFor("done") { it[0].status == Status.COMPLETED }
+        assertEquals(listOf("a.mkv|60"), p2p.gotWanted)
         m.close()
     }
 

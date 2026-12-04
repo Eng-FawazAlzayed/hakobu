@@ -36,6 +36,8 @@ data class DownloadItem(
     val headers: Map<String, String> = emptyMap(),
     /** A .torrent file's bytes (base64) for debrid upload. */
     val torrentB64: String? = null,
+    /** Torrents: the files the user picked (debrid fileKey()s); null = every file. */
+    val wantedFiles: List<String>? = null,
     var filename: String? = null,
     var storeRef: String? = null,
     var size: Long? = null,
