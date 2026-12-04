@@ -96,6 +96,33 @@ fun SettingsScreen(hakobu: Hakobu, modifier: Modifier, onSignInToX: () -> Unit) 
             KeyField("TorBox API key", s.torboxKey, Route.TORBOX, hakobu) { v -> hakobu.updateSettings { it.copy(torboxKey = v) } }
             KeyField("Real-Debrid API token", s.realdebridToken, Route.REALDEBRID, hakobu) { v -> hakobu.updateSettings { it.copy(realdebridToken = v) } }
             val ctx = androidx.compose.ui.platform.LocalContext.current
+            val keyScope = androidx.compose.runtime.rememberCoroutineScope()
+            // Keys come from a small .env file the user keeps on their PC; it's read once, then deleted.
+            val importKeys = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri ->
+                uri ?: return@rememberLauncherForActivityResult
+                keyScope.launch {
+                    val keys = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        runCatching { ctx.contentResolver.openInputStream(uri)?.use { app.hakobu.core.KeyFile.parse(it.readBytes().decodeToString()) } }.getOrNull()
+                    }
+                    if (keys == null || keys.isEmpty) {
+                        android.widget.Toast.makeText(ctx, "No keys found in that file (REALDEBRID_TOKEN= / TORBOX_KEY=)", android.widget.Toast.LENGTH_LONG).show()
+                        return@launch
+                    }
+                    hakobu.updateSettings { st -> st.copy(realdebridToken = keys.realDebrid ?: st.realdebridToken, torboxKey = keys.torBox ?: st.torboxKey) }
+                    val deleted = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        runCatching { android.provider.DocumentsContract.deleteDocument(ctx.contentResolver, uri) }.getOrDefault(false)
+                    }
+                    val names = listOfNotNull(keys.realDebrid?.let { "Real-Debrid" }, keys.torBox?.let { "TorBox" }).joinToString(" and ")
+                    android.widget.Toast.makeText(
+                        ctx,
+                        "Saved $names key" + (if (keys.realDebrid != null && keys.torBox != null) "s" else "") + if (deleted) ". The file was deleted." else ". Please delete the file now.",
+                        android.widget.Toast.LENGTH_LONG,
+                    ).show()
+                }
+            }
+            androidx.compose.material3.FilledTonalButton(onClick = { importKeys.launch(arrayOf("*/*")) }, modifier = Modifier.fillMaxWidth()) {
+                Text("Import keys from file")
+            }
             Row(horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
                 androidx.compose.material3.OutlinedButton(onClick = {
                     runCatching { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://real-debrid.com/apitoken"))) }
