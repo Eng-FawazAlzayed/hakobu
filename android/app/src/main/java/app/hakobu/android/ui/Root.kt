@@ -62,14 +62,14 @@ fun HakobuRoot(hakobu: Hakobu, incoming: MutableStateFlow<Incoming?>, readTorren
     asking.firstOrNull()?.let { p ->
         StartTorrentDialog(
             hakobu, p,
-            onStart = { route, location, remember ->
+            onStart = { route, location, remember, files ->
                 hakobu.pendingTorrents.value = hakobu.pendingTorrents.value - p
                 if (remember) hakobu.updateSettings { s ->
                     if (hakobu.canChooseRoute(s)) s.copy(torrentRoute = route, askLocation = false, defaultLocation = location.orEmpty())
                     else s.copy(askLocation = false, defaultLocation = location.orEmpty())
                 }
                 scope.launch {
-                    when (val r = hakobu.startTorrent(p.source, p.name, p.bytes, route, location)) {
+                    when (val r = hakobu.startTorrent(p.source, p.name, files.bytes ?: p.bytes, route, location, files.wanted)) {
                         is Hakobu.StartResult.Problem -> android.widget.Toast.makeText(context, r.message, android.widget.Toast.LENGTH_LONG).show()
                         else -> tab = Tab.DOWNLOADS.ordinal
                     }

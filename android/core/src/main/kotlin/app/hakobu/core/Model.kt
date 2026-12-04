@@ -77,6 +77,8 @@ data class DownloadItem(
     var savedFiles: List<SavedFile> = emptyList(),
     /** The library name after "Make scrapable" ("Show (Year)"). */
     var scrapedAs: String? = null,
+    /** Torrents: fileKey()s of the files the user picked; null = every file. */
+    val wantedFiles: Set<String>? = null,
 ) {
     /** A torrent whose files are downloading (or done) on the device: one card, two bars. */
     val isPackage: Boolean get() = childIds.isNotEmpty()

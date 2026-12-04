@@ -51,6 +51,20 @@ class TorBox(
         return hashes.associateWith { data[it] != null }
     }
 
+    /** The name and files of a torrent already in TorBox's cloud, without adding it; null when it isn't cached. */
+    suspend fun cachedFiles(infoHash: String): app.hakobu.core.TorrentMeta? {
+        val hash = infoHash.lowercase()
+        val data = req("GET", "/torrents/checkcached", mapOf("hash" to hash, "format" to "object", "list_files" to "true"))
+        val t = data[hash] as? JsonObject ?: return null
+        val name = t["name"].str ?: hash
+        val files = (t["files"] as? JsonArray).orEmpty().filterIsInstance<JsonObject>().mapNotNull { f ->
+            val parts = f["name"].str?.split('/')?.filter { it.isNotEmpty() } ?: return@mapNotNull null
+            val inside = if (parts.size > 1 && parts[0] == name) parts.drop(1) else parts
+            app.hakobu.core.TorrentFile(inside.joinToString("/"), f["size"].long ?: 0)
+        }
+        return if (files.isEmpty()) null else app.hakobu.core.TorrentMeta(name, files)
+    }
+
     override suspend fun resolveTorrent(job: TorrentJob, onRemoteId: (String) -> Unit, onProgress: (RemoteProgress) -> Unit): List<RemoteFile> {
         var id = job.remoteId
         if (id == null) {

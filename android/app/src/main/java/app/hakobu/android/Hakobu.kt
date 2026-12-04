@@ -95,7 +95,10 @@ class Hakobu(private val context: Context) {
      * A magnet, a .torrent file or a link to one. [route] null = not confirmed yet: the start sheet asks where
      * to save (and debrid or P2P) when Settings say so; otherwise it starts right away in the default folder.
      */
-    suspend fun startTorrent(source: String, name: String, torrentBytes: ByteArray? = null, route: Route? = null, location: String? = null): StartResult {
+    suspend fun startTorrent(
+        source: String, name: String, torrentBytes: ByteArray? = null, route: Route? = null, location: String? = null,
+        wantedFiles: Set<String>? = null,
+    ): StartResult {
         val link = ParsedLink(LinkKind.TORRENT, source, name, infoHash = app.hakobu.core.LinkParser.infoHashFromMagnet(source))
         val s = settings.value
         if (route == null && (s.askLocation || canChooseRoute(s))) {
@@ -105,8 +108,34 @@ class Hakobu(private val context: Context) {
         val via = route ?: manager.defaultRoute(link) ?: return StartResult.Problem("Add your Real-Debrid token or TorBox key in Settings, or pick the torrent client.")
         manager.blocker(link, via)?.let { return StartResult.Problem(it) }
         val where = location ?: s.defaultLocation.ifEmpty { null }
-        manager.add(listOf(AddRequest(link = link, via = via, torrentBytes = torrentBytes, location = where)))
+        manager.add(listOf(AddRequest(link = link, via = via, torrentBytes = torrentBytes, location = where, wantedFiles = wantedFiles)))
         return StartResult.Started
+    }
+
+    /** A torrent's file list, and its .torrent data when that had to be fetched (so the download can reuse it). */
+    data class TorrentListing(val meta: app.hakobu.core.TorrentMeta, val bytes: ByteArray?)
+
+    /**
+     * The files inside a torrent, for the "Choose files" list: read from the .torrent data, or for a magnet from
+     * TorBox's cache (instant when it's cached there) or from peers with the built-in client (up to a minute).
+     */
+    suspend fun listTorrentFiles(pending: PendingTorrent): TorrentListing = kotlinx.coroutines.withContext(Dispatchers.IO) {
+        pending.bytes?.let { return@withContext TorrentListing(app.hakobu.core.TorrentFiles.parse(it), null) }
+        if (pending.source.startsWith("http", ignoreCase = true)) {
+            val bytes = client.newCall(okhttp3.Request.Builder().url(pending.source).build()).execute().use { r ->
+                if (!r.isSuccessful) throw java.io.IOException("Couldn't download the .torrent file (${r.code})")
+                r.body?.bytes() ?: throw java.io.IOException("The .torrent file is empty")
+            }
+            return@withContext TorrentListing(app.hakobu.core.TorrentFiles.parse(bytes), bytes)
+        }
+        val hash = app.hakobu.core.LinkParser.infoHashFromMagnet(pending.source)
+        val s = settings.value
+        if (hash != null && s.torboxKey.isNotBlank()) {
+            runCatching { TorBox(s.torboxKey, client).cachedFiles(hash) }.getOrNull()?.let { return@withContext TorrentListing(it, null) }
+        }
+        val bytes = torrents.fetchMetadata(pending.source)
+            ?: throw java.io.IOException("No peers sent the file list within a minute. You can still download everything.")
+        TorrentListing(app.hakobu.core.TorrentFiles.parse(bytes), bytes)
     }
 
     /** Keep access to a folder picked with the system picker across restarts. */

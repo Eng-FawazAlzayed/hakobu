@@ -73,9 +73,12 @@ fun SaveToRow(hakobu: Hakobu, location: String?, onPick: (String?) -> Unit, modi
 
 /** Before a torrent starts: where to save it, and (when both are set up) debrid or the built-in client. */
 @Composable
-fun StartTorrentDialog(hakobu: Hakobu, pending: Hakobu.PendingTorrent, onStart: (Route, String?, Boolean) -> Unit, onDismiss: () -> Unit) {
+fun StartTorrentDialog(hakobu: Hakobu, pending: Hakobu.PendingTorrent, onStart: (Route, String?, Boolean, FileChoice) -> Unit, onDismiss: () -> Unit) {
     val settings = hakobu.settings.value
     var location by remember { mutableStateOf(settings.defaultLocation.ifEmpty { null }) }
+    var files by remember { mutableStateOf(FileChoice()) }
+    var choosing by remember { mutableStateOf(false) }
+    if (choosing) TorrentFilesDialog(hakobu, pending, files, onDone = { files = it; choosing = false }, onDismiss = { choosing = false })
     var remember by remember { mutableStateOf(false) }
     val debrid = settings.configuredDebrid()
     val choose = hakobu.canChooseRoute(settings)
@@ -87,9 +90,10 @@ fun StartTorrentDialog(hakobu: Hakobu, pending: Hakobu.PendingTorrent, onStart: 
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(pending.name, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
                 SaveToRow(hakobu, location, onPick = { location = it })
+                FilesRow(files) { choosing = true }
                 if (choose && debrid != null) {
-                    Choice(Icons.Filled.Cloud, debrid.label, "Fast. ${debrid.label} fetches it, then it comes to this device.") { onStart(debrid, location, remember) }
-                    Choice(Icons.Filled.Hub, "Torrent", "Downloads from other peers directly on this device.") { onStart(Route.P2P, location, remember) }
+                    Choice(Icons.Filled.Cloud, debrid.label, "Fast. ${debrid.label} fetches it, then it comes to this device.") { onStart(debrid, location, remember, files) }
+                    Choice(Icons.Filled.Hub, "Torrent", "Downloads from other peers directly on this device.") { onStart(Route.P2P, location, remember, files) }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(checked = remember, onCheckedChange = { remember = it })
@@ -101,7 +105,7 @@ fun StartTorrentDialog(hakobu: Hakobu, pending: Hakobu.PendingTorrent, onStart: 
             }
         },
         confirmButton = {
-            if (!choose && route != null) Button(onClick = { onStart(route, location, remember) }) { Text("Download") }
+            if (!choose && route != null) Button(onClick = { onStart(route, location, remember, files) }) { Text("Download") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )

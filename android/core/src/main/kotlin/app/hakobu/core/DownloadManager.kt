@@ -40,7 +40,7 @@ data class AddRequest(
     val suggestedName: String? = null,
     val torrentBytes: ByteArray? = null,
     val headers: Map<String, String> = emptyMap(),
-    /** Only for torrents sent to debrid: fileKey()s to keep. */
+    /** Torrents: fileKey()s of the files to download (debrid and the built-in client); null = all. */
     val wantedFiles: Set<String>? = null,
     /** Media links: "mp4"/"mp3" and quality; null = the defaults from Settings. */
     val mediaFormat: String? = null,
@@ -90,7 +90,6 @@ class DownloadManager(
     private val engine = HttpEngine(client, limiter)
     private val items = LinkedHashMap<String, DownloadItem>()
     private val jobs = HashMap<String, Job>()
-    private val wanted = HashMap<String, Set<String>>()
     private var dirty = false
     private var lastSave = 0L
 
@@ -192,13 +191,13 @@ class DownloadManager(
                 playlist = r.link.playlist,
                 clipStart = if (clip != null) r.clipStart else null,
                 clipEnd = if (clip != null) r.clipEnd else null,
+                wantedFiles = r.wantedFiles?.takeIf { r.link.kind == LinkKind.TORRENT },
             )
             val problem = if (via == null) blocker(r.link, Route.AUTO) ?: "Can't download this link." else blocker(r.link, via)
             if (problem != null) {
                 item.status = Status.FAILED
                 item.error = problem
             }
-            r.wantedFiles?.let { wanted[item.id] = it }
             items[item.id] = item
             added.add(item)
         }
@@ -289,7 +288,6 @@ class DownloadManager(
             (it.fileRefs + it.savedFiles.map { f -> f.ref }).distinct().filter { r -> r != ref }.forEach { r -> runCatching { store.delete(r) } }
         }
         items.remove(id)
-        wanted.remove(id)
     }
 
     /** Undo [remove] for an item that was only taken off the list. */
@@ -467,7 +465,7 @@ class DownloadManager(
                 val files = if (it.kind == LinkKind.TORRENT) {
                     val bytes = it.torrentB64?.let { b -> Base64.getDecoder().decode(b) }
                         ?: if (it.source.startsWith("http", ignoreCase = true)) fetchBytes(it.source) else null
-                    provider.resolveTorrent(TorrentJob(magnet = it.source.takeIf { bytes == null }, torrent = bytes, remoteId = it.remoteId, wanted = wanted[it.id]), onRemoteId, onProgress)
+                    provider.resolveTorrent(TorrentJob(magnet = it.source.takeIf { bytes == null }, torrent = bytes, remoteId = it.remoteId, wanted = it.wantedFiles), onRemoteId, onProgress)
                 } else {
                     provider.resolveLink(it.source, it.remoteId, onRemoteId, onProgress)
                 }

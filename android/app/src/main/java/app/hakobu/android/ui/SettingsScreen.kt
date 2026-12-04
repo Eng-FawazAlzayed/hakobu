@@ -188,6 +188,7 @@ fun SettingsScreen(hakobu: Hakobu, modifier: Modifier, onSignInToX: () -> Unit) 
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             var tmdb by remember { mutableStateOf(s.tmdbKey) }
+            LaunchedEffect(s.tmdbKey) { if (s.tmdbKey != tmdb) tmdb = s.tmdbKey }
             OutlinedTextField(
                 value = tmdb,
                 onValueChange = { v -> tmdb = v.trim(); hakobu.updateSettings { it.copy(tmdbKey = tmdb) } },
@@ -291,6 +292,8 @@ private fun Section(title: String, content: @Composable () -> Unit) {
 @Composable
 private fun KeyField(label: String, value: String, route: Route, hakobu: Hakobu, onChange: (String) -> Unit) {
     var text by remember { mutableStateOf(value) }
+    // An import from a key file changes the saved value while this field is on screen; show it right away.
+    LaunchedEffect(value) { if (value != text) text = value }
     var result by remember { mutableStateOf<String?>(null) }
     var ok by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()

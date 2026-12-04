@@ -294,14 +294,40 @@ class DownloadManagerTest {
         val calls = mutableListOf<String>()
         val discarded = mutableListOf<String>()
         @Volatile var hold = true
+        @Volatile var wanted: Set<String>? = null
         override suspend fun download(item: DownloadItem, torrent: ByteArray?, onProgress: (TorrentProgress) -> Unit): List<MediaFile> {
             synchronized(calls) { calls.add(item.source) }
+            wanted = item.wantedFiles
             onProgress(TorrentProgress("Big Buck Bunny", 50, 100, 10, 7, 3, "downloading"))
             while (hold) delay(20)
             onProgress(TorrentProgress("Big Buck Bunny", 100, 100, 0, 0, 0, "saving"))
             return listOf(MediaFile("ref-a", "a.mkv", 60), MediaFile("ref-b", "b.srt", 40))
         }
         override fun discard(id: String) { discarded.add(id) }
+    }
+
+    @Test
+    fun pickedTorrentFilesSurviveARestartAndReachDebridAndTheBuiltInClient() = runBlocking {
+        val fake = fakeTorrent("Pack", listOf(RemoteFile(server.url("/a.bin").toString(), "a.bin", payload.size.toLong(), "a.bin")))
+        val picked = setOf(app.hakobu.core.debrid.fileKey("a.bin", payload.size.toLong()))
+        val m = manager(fake, Settings(torboxKey = "k"))
+        val added = m.add(listOf(AddRequest(magnet, wantedFiles = picked)))[0]
+        assertEquals(picked, added.wantedFiles)
+        m.close()
+
+        val m2 = manager(fake, Settings(torboxKey = "k"))
+        m2.start()
+        m2.waitFor("resolved after restart") { list -> list.find { it.id == added.id }?.childIds?.isNotEmpty() == true }
+        assertEquals(picked, fake.gotWanted, "the picked files are kept across a restart")
+        m2.close()
+
+        val p2p = FakeP2p().apply { hold = false }
+        val m3 = manager(settings = Settings(torrentRoute = Route.P2P), torrents = p2p)
+        m3.start()
+        val item = m3.add(listOf(AddRequest(magnet, via = Route.P2P, wantedFiles = picked)))[0]
+        m3.waitFor("p2p done") { list -> list.find { it.id == item.id }?.status == Status.COMPLETED }
+        assertEquals(picked, p2p.wanted, "the built-in client gets the picked files")
+        m3.close()
     }
 
     @Test

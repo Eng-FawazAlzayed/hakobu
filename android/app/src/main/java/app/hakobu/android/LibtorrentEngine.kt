@@ -14,6 +14,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.libtorrent4j.AddTorrentParams
+import org.libtorrent4j.Priority
 import org.libtorrent4j.SessionManager
 import org.libtorrent4j.SessionParams
 import org.libtorrent4j.SettingsPack
@@ -59,13 +60,34 @@ class LibtorrentEngine(private val context: Context, private val store: FileStor
 
     private fun dirFor(id: String) = File(root, id)
 
+    /**
+     * Gets a magnet's .torrent data from peers (DHT), so the user can pick files before it starts.
+     * Null when nobody answered within [timeoutSec].
+     */
+    suspend fun fetchMetadata(magnet: String, timeoutSec: Int = 60): ByteArray? = withContext(Dispatchers.IO) {
+        val tmp = File(root, "metadata").apply { mkdirs() }
+        try {
+            session.fetchMagnet(magnet, timeoutSec, tmp)
+        } finally {
+            tmp.deleteRecursively()
+        }
+    }
+
+    /** Skip the files the user didn't pick (null = download everything). */
+    private fun priorities(info: TorrentInfo, wanted: Set<String>?): Array<Priority>? {
+        wanted ?: return null
+        val fs = info.files()
+        val layout = TorrentLayout.of(info.name(), fs.numFiles(), { i -> fs.fileSize(i) }) { i -> fs.filePath(i) }
+        return layout.keep(wanted).map { if (it) Priority.DEFAULT else Priority.IGNORE }.toTypedArray()
+    }
+
     override suspend fun download(item: DownloadItem, torrent: ByteArray?, onProgress: (TorrentProgress) -> Unit): List<MediaFile> {
         val dir = dirFor(item.id).apply { mkdirs() }
         val sm = withContext(Dispatchers.IO) { session }
         val handle: TorrentHandle = withContext(Dispatchers.IO) {
             if (torrent != null) {
                 val ti = TorrentInfo(torrent)
-                sm.download(ti, dir)
+                sm.download(ti, dir, null, priorities(ti, item.wantedFiles), null, torrent_flags_t())
                 sm.find(ti.infoHash()) ?: error("libtorrent didn't take the torrent")
             } else {
                 val params = AddTorrentParams.parseMagnetUri(item.source)
@@ -77,6 +99,7 @@ class LibtorrentEngine(private val context: Context, private val store: FileStor
         }
         try {
             handle.resume()
+            var prioritized = torrent != null || item.wantedFiles == null
             while (true) {
                 val st = withContext(Dispatchers.IO) { handle.status() }
                 val state = when (st.state()) {
@@ -85,6 +108,11 @@ class LibtorrentEngine(private val context: Context, private val store: FileStor
                     else -> "downloading"
                 }
                 val info = handle.torrentFile()
+                if (!prioritized && info != null) {
+                    // A magnet's file list arrives with its metadata; skip the unpicked files from then on.
+                    withContext(Dispatchers.IO) { priorities(info, item.wantedFiles)?.let { handle.prioritizeFiles(it) } }
+                    prioritized = true
+                }
                 onProgress(
                     TorrentProgress(
                         name = info?.name() ?: st.name().takeIf { it.isNotBlank() },
@@ -102,7 +130,7 @@ class LibtorrentEngine(private val context: Context, private val store: FileStor
             val info = handle.torrentFile()!!
             val total = info.totalSize()
             // Copy the name and file list first: they belong to the session and are freed once the torrent is removed.
-            val layout = withContext(Dispatchers.IO) { info.files().let { fs -> TorrentLayout.of(info.name(), fs.numFiles()) { i -> fs.filePath(i) } } }
+            val layout = withContext(Dispatchers.IO) { info.files().let { fs -> TorrentLayout.of(info.name(), fs.numFiles(), { i -> fs.fileSize(i) }) { i -> fs.filePath(i) } } }
             onProgress(TorrentProgress(layout.name, total, total, 0, 0, 0, "saving"))
             // Done: stop sharing and move the files to <save folder>/<torrent name>/.
             withContext(Dispatchers.IO) { sm.remove(handle) }
@@ -119,9 +147,10 @@ class LibtorrentEngine(private val context: Context, private val store: FileStor
 
     private fun moveToStore(item: DownloadItem, layout: TorrentLayout, dir: File): List<MediaFile> {
         val out = mutableListOf<MediaFile>()
-        for (t in layout.targets(item.folder)) {
+        // Unpicked files can still leave partial pieces on disk; only the picked ones are saved.
+        for (t in layout.targets(item.folder, item.wantedFiles)) {
             val src = File(dir, t.path)
-            if (!src.exists()) continue // padding files or files that were skipped
+            if (!src.exists()) continue // padding files
             val stored = store.create(t.folder, t.name, item.location)
             store.open(stored.ref).use { ch -> FileInputStream(src).channel.use { inp -> var pos = 0L; val n = inp.size(); while (pos < n) pos += ch.transferFrom(inp, pos, n - pos) } }
             val ref = store.finish(stored.ref)

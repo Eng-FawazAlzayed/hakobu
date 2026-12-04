@@ -407,6 +407,8 @@ private fun SourcesSheet(hakobu: Hakobu, onDismiss: () -> Unit) {
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
                 label = { Text("Repository or plugin link") },
+                // A web address: no autocorrect (Gboard turned "unchained-plugins" into "unchained plugins").
+                keyboardOptions = KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Uri, autoCorrectEnabled = false),
                 shape = RoundedCornerShape(14.dp),
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

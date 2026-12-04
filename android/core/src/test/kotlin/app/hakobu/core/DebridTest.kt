@@ -69,6 +69,25 @@ class DebridTest {
     }
 
     @Test
+    fun torBoxListsTheFilesOfACachedTorrentWithoutAddingIt() = runBlocking {
+        serve { r ->
+            when {
+                r.path!!.startsWith("/torrents/checkcached") && r.path!!.contains("hash=abc") && r.path!!.contains("list_files=true") ->
+                    """{"success":true,"data":{"abc":{"name":"Show","size":107,"files":[{"name":"Show/Season/a.mkv","size":100},{"name":"Show/b.srt","size":7}]}}}"""
+                r.path!!.startsWith("/torrents/checkcached") -> """{"success":true,"data":{}}"""
+                else -> null
+            }
+        }
+        val tb = TorBox("key", client, server.url("").toString().trimEnd('/'))
+        assertEquals(
+            TorrentMeta("Show", listOf(TorrentFile("Season/a.mkv", 100), TorrentFile("b.srt", 7))),
+            tb.cachedFiles("ABC"),
+        )
+        assertEquals(null, tb.cachedFiles("def"))
+        assertTrue(log.none { it.startsWith("POST") }, "listing never adds the torrent")
+    }
+
+    @Test
     fun torBoxErrorsAreReadable() = runBlocking {
         serve { """{"success":false,"detail":"Bad token"}""" }
         val tb = TorBox("key", client, server.url("").toString().trimEnd('/'))
