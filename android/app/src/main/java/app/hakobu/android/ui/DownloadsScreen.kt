@@ -77,6 +77,7 @@ import app.hakobu.core.Status
 import coil3.compose.AsyncImage
 import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.LocalLibrary
+import androidx.compose.material.icons.filled.DeleteSweep
 import kotlinx.coroutines.launch
 
 /** Downloads split by how they travel: debrid (cloud first), BitTorrent on the device, and the rest. */
@@ -138,6 +139,14 @@ fun DownloadsScreen(hakobu: Hakobu, modifier: Modifier, onAddLinks: () -> Unit, 
             val anyPaused = items.any { it.status == Status.PAUSED }
             if (anyRunning) IconButton(onClick = { scope.launch { hakobu.manager.pauseAll() } }) { Icon(Icons.Filled.Pause, "Pause all") }
             else if (anyPaused) IconButton(onClick = { scope.launch { hakobu.manager.resumeAll() } }) { Icon(Icons.Filled.PlayArrow, "Resume all") }
+            if (top.any { it.via == Route.YTDLP && (it.status == Status.COMPLETED || it.status == Status.FAILED) }) {
+                IconButton(onClick = {
+                    scope.launch {
+                        val n = hakobu.manager.clearMediaHistory()
+                        snackbars.showSnackbar("Cleared $n media download${if (n == 1) "" else "s"} from history. The files are still saved.", duration = SnackbarDuration.Short)
+                    }
+                }) { Icon(Icons.Filled.DeleteSweep, "Clear media history") }
+            }
             if (items.any { it.status == Status.COMPLETED || it.status == Status.HANDED_OFF }) {
                 IconButton(onClick = { scope.launch { hakobu.manager.clearFinished() } }) { Icon(Icons.Filled.ClearAll, "Clear finished") }
             }

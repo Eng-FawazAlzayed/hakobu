@@ -223,6 +223,7 @@ class DownloadManagerTest {
         // Deleting with files still finds the renamed files.
         m.remove(parent.id, deleteFile = true)
         assertTrue(!File(tmp, "dl/The Bear/Season 02/The Bear - S02E01.mkv").exists())
+        assertTrue(!File(tmp, "dl/The Bear").exists(), "the emptied library folder goes too")
         m.close()
     }
 
@@ -393,6 +394,41 @@ class DownloadManagerTest {
         val bad = m.add(listOf(AddRequest(yt.copy(name = "Song"), mediaFormat = "mp3", clipStart = 45.0, clipEnd = 30.0)))[0]
         assertEquals("Song", bad.name)
         assertEquals(null, bad.clipStart)
+        m.close()
+    }
+
+    @Test
+    fun clearMediaHistoryDropsFinishedMediaButKeepsFilesAndOtherDownloads() = runBlocking {
+        val deleted = mutableListOf<String>()
+        val local = LocalFileStore(File(tmp, "dl"))
+        val spy = object : FileStore by local {
+            override fun delete(ref: String) { deleted.add(ref); local.delete(ref) }
+        }
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val engine = object : MediaEngine {
+            override suspend fun info(url: String, playlist: Boolean) = MediaInfo("T", "C", null, 60, "YouTube", false, null)
+            override suspend fun download(item: DownloadItem, onProgress: (MediaProgress) -> Unit): List<MediaFile> {
+                if (item.name == "slow") gate.await()
+                if (item.name == "bad") throw RuntimeException("ERROR: Private video")
+                return listOf(MediaFile("ref://${item.name}", "${item.name}.mp4", 10))
+            }
+        }
+        val m = DownloadManager(
+            client = client, store = spy, stateFile = File(tmp, "state.json"),
+            hosters = HosterRegistry(client, null, tbUrl = server.url("/x").toString(), rdUrl = server.url("/x").toString(), rdDomainsUrl = server.url("/x").toString()),
+            initialSettings = Settings(maxActive = 5), providerFactory = { _, _ -> error("no") }, tickMs = 50, mediaEngine = engine,
+        )
+        m.start()
+        val yt = LinkParser.parse("https://youtu.be/dQw4w9WgXcQ")[0]
+        m.add(listOf(AddRequest(yt.copy(name = "done")), AddRequest(yt.copy(name = "bad")), AddRequest(yt.copy(name = "slow"))))
+        val file = m.add(listOf(AddRequest(LinkParser.parse(server.url("/f.bin").toString())[0])))[0]
+        m.waitFor("media settled") { l -> l.any { it.name == "done.mp4" && it.status == Status.COMPLETED } && l.any { it.status == Status.FAILED } }
+        m.waitFor("file done") { l -> l.find { it.id == file.id }?.status == Status.COMPLETED }
+        assertEquals(2, m.clearMediaHistory())
+        val left = m.itemsFlow.value
+        assertEquals(setOf("slow", file.name), left.map { it.name }.toSet(), "running media and other downloads stay")
+        assertTrue(deleted.isEmpty(), "clearing history never deletes files")
+        gate.complete(Unit)
         m.close()
     }
 

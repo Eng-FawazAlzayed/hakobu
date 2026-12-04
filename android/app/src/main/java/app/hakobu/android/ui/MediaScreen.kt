@@ -256,6 +256,13 @@ fun MediaScreen(hakobu: Hakobu, state: MediaState, modifier: Modifier, onSeeAll:
         if (recent.isNotEmpty()) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text("Recent", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                val ctx = androidx.compose.ui.platform.LocalContext.current
+                TextButton(onClick = {
+                    hakobu.scope.launch {
+                        val n = hakobu.manager.clearMediaHistory()
+                        android.widget.Toast.makeText(ctx, if (n == 0) "Nothing finished to clear" else "Cleared $n from history. The files are still saved.", android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                }) { Text("Clear") }
                 TextButton(onClick = onSeeAll) { Text("See all") }
             }
             recent.forEach { RecentRow(it) }

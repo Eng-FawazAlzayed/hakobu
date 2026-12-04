@@ -262,8 +262,11 @@ class DownloadManager(
 
     suspend fun remove(id: String, deleteFile: Boolean) = withContext(state) {
         val it = items[id] ?: return@withContext
+        val folders = if (deleteFile && it.status == Status.COMPLETED) topFolders(it.folder, filesOf(it).map { f -> f.folder }) else emptySet()
         children(it).forEach { c -> removeOne(c, deleteFile) }
         removeOne(it, deleteFile)
+        // Torrent and library folders that are empty now go too.
+        withContext(Dispatchers.IO) { folders.forEach { f -> runCatching { store.removeEmptyFolders(f, it.location) } } }
         it.parentId?.let { p -> items[p]?.let { parent -> parent.childIds = parent.childIds - id } }
         dirty = true
         schedule()
@@ -516,6 +519,24 @@ class DownloadManager(
 
     // ---------- make scrapable ----------
 
+    /** The first folder level below [base] that each of [folders] sits in (never [base] itself). */
+    private fun topFolders(base: String, folders: List<String>): Set<String> =
+        folders.filter { it != base && (base.isEmpty() || it.startsWith("$base/")) }
+            .map { f -> val rest = if (base.isEmpty()) f else f.removePrefix("$base/"); listOf(base, rest.substringBefore('/')).filter { p -> p.isNotEmpty() }.joinToString("/") }
+            .toSet()
+
+    /** Take finished and failed media (yt-dlp) downloads off the list. Their files stay. Returns how many. */
+    suspend fun clearMediaHistory(): Int = withContext(state) {
+        val gone = items.values.filter { it.parentId == null && it.via == Route.YTDLP && (it.status == Status.COMPLETED || it.status == Status.FAILED) }
+        gone.forEach { g ->
+            if (g.status == Status.FAILED) runCatching { withContext(Dispatchers.IO) { mediaEngine?.discard(g.id) } }
+            items.remove(g.id)
+        }
+        dirty = true
+        publish()
+        gone.size
+    }
+
     private fun filesOf(it: DownloadItem): List<SavedFile> = when {
         it.isPackage -> children(it).filter { c -> c.status == Status.COMPLETED }.mapNotNull { c -> c.storeRef?.let { r -> SavedFile(r, c.folder, c.filename ?: c.name, c.size) } }
         it.savedFiles.isNotEmpty() -> it.savedFiles
@@ -559,9 +580,7 @@ class DownloadManager(
             }
         }
         // The old torrent folders are usually empty now.
-        val old = plan.steps.map { it.file.folder }.filter { it != base && (base.isEmpty() || it.startsWith("$base/")) }
-            .map { f -> val rest = if (base.isEmpty()) f else f.removePrefix("$base/"); listOf(base, rest.substringBefore('/')).filter { p -> p.isNotEmpty() }.joinToString("/") }
-            .toSet()
+        val old = topFolders(base, plan.steps.map { it.file.folder })
         withContext(Dispatchers.IO) { old.forEach { f -> runCatching { store.removeEmptyFolders(f, item.location) } } }
     }
 
