@@ -12,6 +12,10 @@ import okhttp3.Request
 import java.io.File
 import java.io.IOException
 
+/** One plugin in a setup file. */
+@Serializable
+data class SetupPlugin(val id: String, val text: String, val repository: String? = null, val enabled: Boolean = true)
+
 /** An installed search plugin, keyed by file name. */
 data class InstalledPlugin(val id: String, val plugin: SearchPlugin, val repository: String?, val enabled: Boolean)
 
@@ -79,6 +83,28 @@ class PluginStore(private val dir: File, private val client: OkHttpClient) {
         save()
         refreshList()
         return pid
+    }
+
+    /** Every installed plugin's file text, where it came from and whether it's on (for a setup file). */
+    @Synchronized
+    fun exportPlugins(): List<SetupPlugin> = _plugins.value.mapNotNull { p ->
+        val text = runCatching { File(dir, "${p.id}.unchained").readText() }.getOrNull() ?: return@mapNotNull null
+        SetupPlugin(p.id, text, p.repository, p.enabled)
+    }
+
+    /** Install plugins and repositories from a setup file (existing ones with the same id are replaced). */
+    @Synchronized
+    fun importSetup(plugins: List<SetupPlugin>, repositories: List<String>): Int {
+        var n = 0
+        for (p in plugins) {
+            val id = runCatching { installText(p.text, p.repository, p.id) }.getOrNull() ?: continue
+            setEnabled(id, p.enabled)
+            n++
+        }
+        state = state.copy(repositories = (state.repositories + repositories).distinct())
+        save()
+        refreshList()
+        return n
     }
 
     @Synchronized

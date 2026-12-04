@@ -225,6 +225,10 @@ fun SettingsScreen(hakobu: Hakobu, modifier: Modifier, onSignInToX: () -> Unit) 
             )
         }
 
+        Section("Setup") {
+            SetupBackup(hakobu)
+        }
+
         Section("About") {
             Text("Hakobu ${BuildConfig.VERSION_NAME} for Android", style = MaterialTheme.typography.bodyMedium)
             Text(

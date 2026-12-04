@@ -15,6 +15,7 @@ import java.nio.file.Files
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
@@ -152,5 +153,35 @@ class SearchTest {
         assertEquals(1536L * 1024 * 1024, PluginSearchEngine.parseSize("1.5 GiB"))
         assertEquals(700L * 1024 * 1024, PluginSearchEngine.parseSize("700 MB"))
         assertEquals(null, PluginSearchEngine.parseSize("n/a"))
+    }
+
+    @Test
+    fun setupFileCarriesPluginsRepositoriesAndPreferencesAndKeysOnlyWhenAsked() {
+        val a = PluginStore(File(tmp, "a"), client)
+        val id = a.installText(plugin("https://site.example", tableLayout), repository = "https://repo.example/repo.json")
+        a.setEnabled(id, false)
+        val settings = Settings(maxActive = 5, torboxKey = "tb-secret", realdebridToken = "rd-secret", tmdbKey = "tm", askLocation = false, defaultLocation = "content://tree/x", ytFormat = "mp3")
+
+        val noKeys = SetupFile.export(settings, a, includeKeys = false, app = "0.7.1")
+        assertTrue("tb-secret" !in noKeys && "rd-secret" !in noKeys && "content://tree/x" !in noKeys, "keys and device folders stay out")
+
+        val b = PluginStore(File(tmp, "b"), client)
+        val mine = Settings(torboxKey = "mine", defaultLocation = "content://tree/mine")
+        val r = SetupFile.import(noKeys, mine, b)
+        assertEquals(1, r.plugins)
+        assertEquals(false, r.keys)
+        assertEquals(5, r.settings.maxActive)
+        assertEquals("mp3", r.settings.ytFormat)
+        assertEquals("mine", r.settings.torboxKey, "a file without keys keeps this device's keys")
+        assertEquals("content://tree/mine", r.settings.defaultLocation)
+        assertEquals(listOf("https://repo.example/repo.json"), b.repositories)
+        assertEquals(listOf(false), b.plugins.value.map { it.enabled })
+        assertEquals("https://repo.example/repo.json", b.plugins.value.single().repository)
+
+        val withKeys = SetupFile.import(SetupFile.export(settings, a, includeKeys = true, app = "0.7.1"), mine, PluginStore(File(tmp, "c"), client))
+        assertEquals(true, withKeys.keys)
+        assertEquals(listOf("tb-secret", "rd-secret", "tm"), listOf(withKeys.settings.torboxKey, withKeys.settings.realdebridToken, withKeys.settings.tmdbKey))
+
+        assertFailsWith<java.io.IOException> { SetupFile.import("{\"hello\": 1}", mine, b) }
     }
 }
